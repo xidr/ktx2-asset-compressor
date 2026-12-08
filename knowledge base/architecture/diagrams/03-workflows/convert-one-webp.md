@@ -36,7 +36,7 @@ The proposed worker uses a pinned Basis Universal WebAssembly encoder. The picke
 
 ## Acceptance checks
 
-All checks below are pending implementation and a designated test world.
+The module acceptance checks below await implementation. The native Foundry checks following the table cover upload and rendering.
 
 | Scenario | Expected result |
 |---|---|
@@ -46,3 +46,17 @@ All checks below are pending implementation and a designated test world.
 | Input is animated or unreadable, encoding fails, or the directory is read-only | Explain the failure. Preserve the source and existing destination files. A failed operation must never report success. |
 
 Record the module revision, Foundry build, host system and observed result for each role. [Module smoke checklist](../../../how-to/check-a-foundry-module.md) · [Workflow index](_overview.md)
+
+## Native Foundry checks on 2026-12-08
+
+Playwright MCP exercised Foundry 14.371 in the running `gurps-4e-x-test` world with the `gurps-4e-x` system. The installed compressor scaffold was at `ca76430` and inactive. The test used separate GM and player browser contexts and a disposable, inactive scene. The GM browser decoded a 128 × 64 WebP with red, green, blue and transparent quadrants and generated a UASTC KTX2 using the Khronos WebAssembly library shipped with this Foundry build.
+
+| Role and action | Expected | Observed |
+|---|---|---|
+| GM uploads both fixtures through the native File Picker upload API | Both files appear in User Data | The listing contained the 564-byte WebP and the 8,400-byte KTX2. A later hash check confirmed the original WebP bytes. |
+| GM opens the tile's texture picker, selects the KTX2, submits the tile sheet, reloads and reopens the scene | The saved tile displays the KTX2 | The tile retained the KTX2 path. The native texture measured 128 × 64, and the canvas showed the three colors in their original positions with the scene visible through the fourth quadrant. |
+| Player views the scene, reloads and reopens it | The player sees the same tile | The saved path, texture dimensions, orientation and transparency matched the GM observation. Both clients initially returned to the world's active scene on reload. |
+| GM uploads a different KTX2 to an existing fixture filename | The original bytes survive | Foundry rejected the second upload. SHA-256 matched before and after. |
+| GM starts two simultaneous uploads of different KTX2 bytes to one unused name | One succeeds and its bytes survive | In one trial, one upload returned a saved path, the other returned a collision error, and the downloaded file matched the successful upload. An atomic create guarantee remains unverified. |
+
+Both clients also reported missing PNG assets on the pre-existing active scene. The expected collision errors concerned only the disposable uploads. Source deletion remains outside the native File Picker operations identified for this build. The module's encoder, dialog and automatic field selection still require their own live checks once implemented.
