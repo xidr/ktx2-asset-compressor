@@ -1,0 +1,37 @@
+---
+title: Convert a WebP from the File Picker
+created: 2026-12-09
+updated: 2026-12-09
+tags: [feature, file-picker, ktx2]
+status: accepted
+source: Maintainer discussion and live Foundry checks, December 2026
+---
+
+# Convert a WebP from the File Picker
+
+## Request
+
+A GM can convert one static WebP in a writable Foundry User Data folder to a sibling KTX2. The standalone module bundles the Basis Universal WebAssembly encoder and runs conversion in the GM’s browser. Installing the module is the only setup the host needs.
+
+## Agreed behavior and acceptance checks
+
+| Action | Expected result |
+|---|---|
+| Browse an eligible WebP as a GM | Each WebP row has a **Convert to KTX2** button in the native picker views. Follow Dynamic Token Mask’s row controls so clicking the button opens the dialog for that exact file and ordinary selection and dragging still work. Players can use converted assets and have no conversion action. |
+| Open the dialog | Show the source and output paths. **Use it in the current field** is checked on first use. Conversion always retains the original WebP. The maintainer dropped the proposed source-replacement checkbox after checking Foundry’s file operations. |
+| Change options, close the dialog and reopen it | Foundry remembers each change, including the field checkbox, even when the GM closes the dialog before converting. **Restore defaults** displays and saves the original values. |
+| Press **Convert** | Start encoding only on this action. Show the current stage and a progress bar through reading, encoding and upload. Use an indeterminate bar when a stage cannot report measurable progress. Keep the picker responsive and prevent duplicate submissions from the dialog. |
+| Save the sibling KTX2 | Refresh the listing and report the saved path and actual output size. Preserve dimensions, orientation and transparency. A larger output than the WebP is a valid result. |
+| Convert from a bound texture field | With the checkbox selected, fill that field with the saved KTX2 path. With it cleared, retain the previous value. The GM saves the parent form through its usual action. Other references keep their existing paths. |
+| Handle failure | Identify the failing stage and reason, including unsupported animation, unreadable input, encoding failure, denied upload or filename collision. Protect existing assets, including under concurrent requests. If upload succeeded and field selection failed, report the saved path and the field error. |
+
+## Open design questions
+
+- Compression presets (*Smaller file* using ETC1S and *Higher detail* using UASTC), a mipmap option and their defaults are proposals.
+- The preference scope is open. Per-GM settings in the current world are proposed.
+- Decide what the GM sees when the picker has no bound field or the originating field closes during conversion.
+- Establish how to protect an existing destination when two requests target the same name. The live check observed one collision being rejected in one concurrent trial.
+
+## Implementation and evidence
+
+The module is a scaffold. The [conversion workflow and live evidence](../architecture/diagrams/03-workflows/convert-one-webp.md) record native Foundry behavior on 14.371. The module controls, bundled encoder and automatic field selection await implementation and verification.
