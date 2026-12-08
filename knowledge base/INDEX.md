@@ -8,7 +8,7 @@ status: active
 
 # KTX2 Asset Compressor knowledge index
 
-Start here for the compressor’s design, module-specific records and acceptance checks. Shared Foundry procedures and cross-module gotchas live in the [shared Foundry module handbook](../../knowledge-base/INDEX.md).
+Start here for the compressor’s design, module-specific records and acceptance checks. This repository includes the Foundry procedures and note templates used by the module.
 
 ## Start by task
 

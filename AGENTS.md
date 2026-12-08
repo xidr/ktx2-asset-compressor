@@ -21,7 +21,7 @@ When a plan needs an architecture decision, the planner gives the user a prompt 
 
 | Task | Command or procedure |
 |---|---|
-| Set up a task checkout | From the module root, run `git worktree add -b task/<task-name> .worktree/<task-name> main`. Reuse an assigned checkout. See the [handbook link setup](knowledge%20base/topics/module/_overview.md#handbook-access-from-a-worktree). |
+| Set up a task checkout | From the module root, run `git worktree add -b task/<task-name> .worktree/<task-name> main`. Reuse an assigned checkout. |
 | Check package metadata | Run `python3 -m json.tool module.json`, then confirm each declared language file exists and defines the same keys. |
 | Check knowledge notes | Run the embedded check in [Write notes](knowledge%20base/how-to/write-notes.md#check-it-worked) from the checkout root. |
 | Run tests, lint or build | The scaffold has no runtime, test suite, linter or build step. Add the applicable commands with the implementation. |
