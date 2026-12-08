@@ -1,0 +1,21 @@
+{
+  "id": "ktx2-asset-compressor",
+  "title": "KTX2 Asset Compressor",
+  "description": "Project scaffold for converting static WebP images to KTX2 textures from the Foundry File Picker. Conversion is planned.",
+  "version": "0.1.0",
+  "compatibility": {
+    "minimum": "14"
+  },
+  "languages": [
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "lang/en.json"
+    },
+    {
+      "lang": "ru",
+      "name": "Русский",
+      "path": "lang/ru.json"
+    }
+  ]
+}
