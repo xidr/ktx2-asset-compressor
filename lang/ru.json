@@ -1,7 +1,9 @@
 {
   "ktx2-asset-compressor": {
     "picker": {
-      "convert": "Преобразовать в KTX2"
+      "convert": "Преобразовать в KTX2",
+      "convertFile": "Преобразовать {name} в KTX2",
+      "preview": "Предпросмотр исходного файла: {path}"
     }
   }
 }

@@ -1,0 +1,28 @@
+.files-list > li > .ktx2-picker-action {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+}
+
+.files-list.details > li > .ktx2-picker-action {
+  float: inline-end;
+  margin-inline-start: 0.25rem;
+}
+
+.files-list.thumbs > li > .ktx2-picker-action {
+  order: 1;
+  align-self: center;
+  margin-inline-start: 0.25rem;
+}
+
+.files-list:is(.tiles, .images) > li:has(> .ktx2-picker-action) {
+  position: relative;
+}
+
+.files-list:is(.tiles, .images) > li > .ktx2-picker-action {
+  position: absolute;
+  inset-inline-start: 0.25rem;
+  inset-block-end: 0.25rem;
+  z-index: 1;
+}

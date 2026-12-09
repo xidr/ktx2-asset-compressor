@@ -1,7 +1,9 @@
 {
   "ktx2-asset-compressor": {
     "picker": {
-      "convert": "Convert to KTX2"
+      "convert": "Convert to KTX2",
+      "convertFile": "Convert {name} to KTX2",
+      "preview": "Source preview: {path}"
     }
   }
 }
