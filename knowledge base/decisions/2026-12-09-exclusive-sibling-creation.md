@@ -21,4 +21,4 @@ Browsing before upload leaves a window for another writer. Disabling repeat subm
 
 ## Consequences
 
-The roadmap planner must identify the operation and evidence for the guarantee at the write. Verify that an occupied sibling retains its bytes and that distinct concurrent payloads leave exactly the winning bytes. An ambiguous upload result leaves the field untouched and never triggers an automatic retry. If the operation cannot be verified under the agreed constraints, keep conversion unshipped and bring the issue back to the maintainer. [Planner handoff](../architecture/refactor-plan.md)
+The roadmap planner must identify the operation and evidence for the guarantee at the write. Verify that an occupied sibling retains its bytes and that distinct concurrent payloads leave exactly the winning bytes. An ambiguous upload result leaves the field untouched and never triggers an automatic retry. If the operation cannot be verified under the agreed constraints, keep conversion unshipped and bring the issue back to the maintainer. [Planner handoff](../architecture/architecture-delivery-plan.md)

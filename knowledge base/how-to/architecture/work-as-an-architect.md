@@ -31,7 +31,7 @@ Start here when acting as the project architect. The architect establishes who o
 
 ## What belongs at the architecture root
 
-Start at the [architecture task index](../../architecture/_overview.md#task-index). It lists each root note and the question it answers. Use the [package map](../../architecture/current-system-map.md) for the package boundary. Keep shared contracts in the subject note for component ownership, Foundry integration, rules, state, or compatibility. Record evidence about shipped behavior in the [implementation baseline](../../architecture/migration-baseline.md) and agreed changes in the [delivery plan](../../architecture/refactor-plan.md).
+Start at the [architecture task index](../../architecture/_overview.md#task-index). It lists each root note and the question it answers. Use the [package map](../../architecture/current-system-map.md) for the package boundary. Keep shared contracts in the subject note for component ownership, Foundry integration, rules, state, or compatibility. Record evidence about shipped behavior in the [implementation baseline](../../architecture/migration-baseline.md) and agreed changes in the [delivery plan](../../architecture/architecture-delivery-plan.md).
 
 ## Diagram levels and locations
 

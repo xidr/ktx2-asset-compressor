@@ -57,4 +57,4 @@ The native upload handler in `dist/server/views/upload.mjs` sends the file throu
 
 **Shipping condition.** Before shipping conversion, verify a supported storage-side create-if-absent operation for the exact sibling path under GM permissions with module-only installation. A prior browse or client lock cannot protect against another writer. If no compatible operation is identified, bring the conflict between fixed sibling names, host setup and overwrite protection back to the maintainer. Independent picker, preference and encoder work can proceed.
 
-[Accepted options](../../component-boundaries.md#accepted-options-and-storage-requirement) · [Shipping decision](../../../decisions/2026-12-09-exclusive-sibling-creation.md) · [Planner handoff](../../refactor-plan.md)
+[Accepted options](../../component-boundaries.md#accepted-options-and-storage-requirement) · [Shipping decision](../../../decisions/2026-12-09-exclusive-sibling-creation.md) · [Planner handoff](../../architecture-delivery-plan.md)

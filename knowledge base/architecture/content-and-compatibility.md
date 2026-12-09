@@ -13,6 +13,6 @@ Inventory data or interfaces that must keep their meaning across versions. Inclu
 | Record or interface | Owner and stable identity | Producers and consumers | Older shape or supported host | Compatibility check |
 |---|---|---|---|---|
 
-For an older shape, trace how a current reader interprets it. For a module consuming a system API, record the supported API version and observed fallback if one is promised. Link a required transition to the [delivery plan](refactor-plan.md).
+For an older shape, trace how a current reader interprets it. For a module consuming a system API, record the supported API version and observed fallback if one is promised. Link a required transition to the [delivery plan](architecture-delivery-plan.md).
 
 [Component implementation](diagrams/04-component-implementation/_overview.md) · [Baseline and evidence](migration-baseline.md)

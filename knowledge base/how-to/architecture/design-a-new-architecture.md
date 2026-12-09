@@ -24,7 +24,7 @@ Use this procedure when the user needs a target design for a Foundry system, mod
 
 5. **Settle the design choices.** Explain the consequences of meaningful alternatives. Identify the choice the user needs to settle and record the approved design in the owning architecture note. Use a dated decision record when the reasoning should survive a future change.
 
-6. **Map the design to delivery.** For each workflow, identify what can be reused, adapted, or replaced, and what is missing. Order the build steps by dependency. Name the compatibility obligations and a real caller that can exercise the first implementation. [Architecture delivery plan](../../architecture/refactor-plan.md)
+6. **Map the design to delivery.** For each workflow, identify what can be reused, adapted, or replaced, and what is missing. Order the build steps by dependency. Name the compatibility obligations and a real caller that can exercise the first implementation. [Architecture delivery plan](../../architecture/architecture-delivery-plan.md)
 
 7. **Sketch the component implementation when the workflow is ready to build.** Mark the diagram as proposed and link the approved contract or decision. Show how the owner would turn inputs into results, including the guard or write each caller relies on. Leave private choices open to the builder. Define an observable check for every affected entry point. Once built, trace the actual symbols and record the revision and evidence. For a refactor, record separately what a successful pilot proves and what evidence will close the remaining callers. [Pilot and caller verification](../../principles/refactor-pilot-and-caller-verification.md)
 

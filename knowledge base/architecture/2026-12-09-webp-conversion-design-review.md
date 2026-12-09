@@ -12,11 +12,11 @@ Reviewed `task/architecture-webp-conversion` at `1a192629c3a3acc1acb21f3d064f67b
 
 ## High · Exclusive sibling creation blocks storage integration
 
-The ordinary local upload checks whether the destination exists and places the file in separate operations. One concurrent trial preserved the winner’s bytes. That result leaves the guarantee for two simultaneous GM conversions unresolved. The delivery plan currently leaves the choice of operation with the planner. [Storage evidence](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition) · [Planner handoff](refactor-plan.md#open-questions-for-the-roadmap-planner)
+The ordinary local upload checks whether the destination exists and places the file in separate operations. One concurrent trial preserved the winner’s bytes. That result leaves the guarantee for two simultaneous GM conversions unresolved. The delivery plan currently leaves the choice of operation with the planner. [Storage evidence](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition) · [Planner handoff](architecture-delivery-plan.md#open-questions-for-the-roadmap-planner)
 
 **Close when** the delivery plan explicitly marks storage integration blocked pending evidence of a supported exclusive write for the exact sibling path, under GM permissions with module-only installation. Identify the investigation and the picker, preference, and encoder work that can proceed independently. If the required guarantee cannot be established, give the user the evidence and a question to take to the architect about which constraint can change. The user carries the agreed decision back to the planner.
 
-**Status · Closed for architecture.** The delivery plan blocks writer integration and the pilot, specifies the proof required, and separates the independent work. The maintainer owns any change to the storage or installation constraints. [Integration block, evidence and alternatives](refactor-plan.md#storage-integration-is-blocked)
+**Status · Closed for architecture.** The delivery plan blocks writer integration and the pilot, specifies the proof required, and separates the independent work. The maintainer owns any change to the storage or installation constraints. [Integration block, evidence and alternatives](architecture-delivery-plan.md#storage-integration-is-blocked)
 
 ## Medium · Level 4 needs a trace inside one component
 

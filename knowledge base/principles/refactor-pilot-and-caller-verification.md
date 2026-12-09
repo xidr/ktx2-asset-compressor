@@ -17,4 +17,4 @@ Record the pilot and caller-verification decisions independently.
 
 Reuse pilot evidence for matching workflow contracts. Run a separate pilot for each materially different workflow. For each decision, give the tested revision and link the evidence. Distinguish automated results from observations in Foundry, including which roles performed the live checks.
 
-[Architecture delivery plan](../architecture/refactor-plan.md)
+[Architecture delivery plan](../architecture/architecture-delivery-plan.md)

@@ -30,7 +30,7 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 
 ## Shipping condition
 
-Ship conversion only after verifying a supported storage-side create-if-absent operation for the exact sibling name under normal GM permissions and module-only installation. Storage integration and the live conversion pilot are blocked pending that evidence. [Delivery dependencies](../architecture/refactor-plan.md#storage-integration-is-blocked) The native 14.371 local upload separates the existence check and write. One concurrent trial rejected a collision. [Storage assessment](../architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
+Ship conversion only after verifying a supported storage-side create-if-absent operation for the exact sibling name under normal GM permissions and module-only installation. Storage integration and the live conversion pilot are blocked pending that evidence. [Delivery dependencies](../architecture/architecture-delivery-plan.md#storage-integration-is-blocked) The native 14.371 local upload separates the existence check and write. One concurrent trial rejected a collision. [Storage assessment](../architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
 
 ## Implementation and evidence
 
