@@ -72,21 +72,30 @@ export function renderPicker(picker, element, openDialog) {
 }
 
 async function refreshListing({picker, source, directory}, isPending) {
-  const relevant = () => picker.rendered && picker.activeSource === source && picker.target === directory;
+  const relevant = () => {
+    const open = picker.rendered || (picker.element?.isConnected
+      && picker.state === foundry.applications.api.ApplicationV2.RENDER_STATES.RENDERING);
+    return open && picker.activeSource === source && picker.target === directory;
+  };
   if (!relevant()) return {status: "unavailable"};
   const refresh = Symbol();
   latestListingRefresh.set(picker, refresh);
+  const current = () => isPending() && latestListingRefresh.get(picker) === refresh && relevant();
   // Instance browse navigates (and can reopen the picker). Only replace the listing if
   // this picker still shows the captured directory when the native browse reply arrives.
   const result = await picker.constructor.browse(source, directory, {
     type: picker.type, extensions: picker.extensions, wildcard: false
   });
-  if (!isPending() || latestListingRefresh.get(picker) !== refresh || !relevant() || result.target !== directory) {
-    return {status: "unavailable"};
+  if (!current() || result.target !== directory) return {status: "unavailable"};
+  if (!picker.rendered) {
+    // ApplicationV2 queues this unforced render behind the active transition and any
+    // already queued close. A closed application skips it. Recheck before installation.
+    await picker.render();
+    if (!current()) return {status: "unavailable"};
   }
   picker.result = result;
   await picker.render();
-  return {status: "refreshed"};
+  return {status: current() && picker.result === result ? "refreshed" : "unavailable"};
 }
 
 async function applyField({picker, binding}, path) {

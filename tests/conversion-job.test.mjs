@@ -500,39 +500,86 @@ test("confirmed creation reports both stalled picker deadlines and ignores their
   assert.deepEqual(await page.evaluate(() => [uploads.length, browses.length, renders, selections]), [1, 1, 1, [output]]);
 });
 
-for (const samePicker of [true, false]) {
-  const name = samePicker ? "older browse cannot hide a newer confirmed conversion in the same picker"
-    : "out-of-order conversion browses refresh different pickers independently";
-  test(name, async t => {
-    const {page} = await jobFixture(t, {bound: false});
-    const otherUUID = "09f71ed5-46fa-43b6-84d0-ce15055b21cb";
-    const paths = [output, output.replace(uuid, otherUUID)];
-    const payloads = [[11, 22, 33], [44, 55, 66, 77]];
-    await page.evaluate(samePicker => {
-      window.jobs = [];
-      picker.constructor.browse = (source, target) => new Promise(resolve => {
-        const result = {target, files: [...files.keys()]};
-        browses.push({source, target, reply: () => resolve(result)});
-      });
-      picker.render = function () {
-        const list = this.element.querySelector(".files-list");
+async function listingFixture(t, {samePicker = true, bound = false} = {}) {
+  const {page} = await jobFixture(t, {bound});
+  await page.evaluate(({samePicker, source, plain}) => {
+    window.jobs = [];
+    // 14.371's texture filter includes image and video extensions, Basis and KTX2.
+    picker.type = "texture";
+    picker.extensions = [".apng", ".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".svg", ".tiff", ".webp",
+      ".m4v", ".mp4", ".ogv", ".webm", ".basis", ".ktx2"];
+    files.set(picker.target + "/notes.txt", [88]);
+    picker.constructor.browse = (source, target, options) => new Promise(resolve => {
+      const listing = [...files.keys()].filter(path => options.extensions.includes(path.slice(path.lastIndexOf(".")).toLowerCase()));
+      const result = {target, files: listing};
+      browses.push({source, target, options, reply: () => resolve(result)});
+    });
+
+    const states = {RENDERING: 1, RENDERED: 2, CLOSING: -2, CLOSED: -1};
+    foundry.applications.api.ApplicationV2 = {RENDER_STATES: states};
+    function installLifecycle(app) {
+      // ApplicationV2 serializes render and close. A render prepares its context
+      // before RENDERING, replaces HTML from that snapshot, then emits the render hook.
+      let tail = Promise.resolve();
+      const enqueue = operation => (tail = tail.then(operation));
+      app.whenIdle = () => tail;
+      app.state = states.RENDERED;
+      Object.defineProperty(app, "rendered", {get() { return this.state === states.RENDERED; }});
+      app.result = {target: app.target, files: [source, plain]};
+      app.render = ({force = false} = {}) => enqueue(async () => {
+        if (app.state === states.CLOSED && !force) return;
+        const paths = [...app.result.files];
+        app.state = states.RENDERING;
+        await app.renderGate;
+        const list = app.element.querySelector(".files-list");
         const template = list.firstElementChild;
-        list.replaceChildren(...this.result.files.map(path => {
+        list.replaceChildren(...paths.map(path => {
           const row = template.cloneNode(false);
           row.dataset.path = path;
           row.textContent = row.dataset.name = decodeURIComponent(path.split("/").pop());
           return row;
         }));
-        render(this);
+        if (force && !app.element.isConnected) document.body.append(app.element);
+        app.state = states.RENDERED;
+        render(app);
+      });
+      app.close = () => enqueue(async () => {
+        app.state = states.CLOSING;
+        await app.closeGate;
+        app.element.remove();
+        app.state = states.CLOSED;
+      });
+      app.holdRender = () => {
+        app.renderGate = new Promise(resolve => { app.releaseRender = resolve; });
+        app.heldRender = app.render();
       };
-      window.secondPicker = picker;
-      if (!samePicker) {
-        window.secondPicker = {...picker, element: picker.element.cloneNode(true)};
-        secondPicker.element.id = "second-picker";
-        document.body.append(secondPicker.element);
-        render(secondPicker);
-      }
-    }, samePicker);
+    }
+
+    window.secondPicker = picker;
+    if (!samePicker) {
+      window.secondPicker = {...picker, element: picker.element.cloneNode(true)};
+      secondPicker.element.id = "second-picker";
+      document.body.append(secondPicker.element);
+      installLifecycle(secondPicker);
+    }
+    installLifecycle(picker);
+    return Promise.all([...new Set([picker, secondPicker])].map(app => app.render()));
+  }, {samePicker, source, plain});
+  return page;
+}
+
+for (const scenario of ["same", "rerender", "independent"]) {
+  const names = {
+    same: "older browse cannot hide a newer confirmed conversion in the same picker",
+    rerender: "newer browse during a held same-directory rerender survives the older reply",
+    independent: "out-of-order conversion browses refresh different pickers independently"
+  };
+  test(names[scenario], async t => {
+    const samePicker = scenario !== "independent";
+    const page = await listingFixture(t, {samePicker});
+    const otherUUID = "09f71ed5-46fa-43b6-84d0-ce15055b21cb";
+    const paths = [output, output.replace(uuid, otherUUID)];
+    const payloads = [[11, 22, 33], [44, 55, 66, 77]];
 
     for (const [i, path] of paths.entries()) {
       const id = (i === 0 || samePicker) ? "picker" : "second-picker";
@@ -559,7 +606,12 @@ for (const samePicker of [true, false]) {
     }
 
     const both = [source, plain, ...paths];
-    await settleBrowse(1);
+    if (scenario === "rerender") {
+      await page.evaluate(() => picker.holdRender());
+      assert.equal(await page.evaluate(() => picker.state), 1);
+      await page.evaluate(() => browses[1].reply());
+      await page.evaluate(async () => { picker.releaseRender(); await picker.heldRender; await jobs[1].submission; });
+    } else await settleBrowse(1);
     await checkListing("secondPicker", both);
     await settleBrowse(0);
     await checkListing("secondPicker", both);
@@ -570,8 +622,53 @@ for (const samePicker of [true, false]) {
       paths.map((path, i) => [path, payloads[i]]));
     const saved = paths.map((path, i) => `Saved ${path} (${payloads[i].length} bytes).`);
     const reports = await page.getByRole("status").allTextContents();
-    assert.ok(reports[0].startsWith(saved[0]), reports[0]);
-    assert.equal(reports[1], saved[1]);
+    assert.deepEqual(reports, [saved[0] + (samePicker ? " The original listing is unavailable." : ""), saved[1]]);
+    assert.ok(await page.evaluate(() => browses.every(({options}) => options.type === "texture"
+      && options.extensions.includes(".webp") && options.extensions.includes(".ktx2") && options.wildcard === false)));
+  });
+}
+
+for (const transition of ["same directory", "queued close", "closing", "new source", "new directory", "deadline"]) {
+  test(`confirmation starts a browse during render and respects ${transition}`, async t => {
+    const page = await listingFixture(t, {bound: true});
+    if (transition === "deadline") await page.clock.install();
+    await startDelayedUpload(page);
+    await page.evaluate(() => picker.holdRender());
+    assert.equal(await page.evaluate(() => picker.state), 1);
+    await page.evaluate(() => answer("created"));
+    await page.waitForFunction(() => browses.length === 1 && selections.length === 1, null, {timeout: 1000});
+
+    if (transition === "queued close" || transition === "closing") {
+      await page.evaluate(() => {
+        picker.closeGate = new Promise(resolve => { picker.releaseClose = resolve; });
+        picker.close();
+      });
+      if (transition === "closing") {
+        await page.evaluate(() => picker.releaseRender());
+        await page.waitForFunction(() => picker.state === -2 && picker.element.isConnected);
+      }
+    }
+
+    await page.evaluate(() => browses[0].reply());
+    if (transition === "deadline") await page.clock.fastForward(16_000);
+    await page.evaluate(async transition => {
+      if (transition === "new source") picker.activeSource = "public";
+      if (transition === "new directory") picker.target = "tokens";
+      picker.releaseRender();
+      picker.releaseClose?.();
+      await dialog.submission;
+      await picker.whenIdle();
+    }, transition);
+
+    const refreshed = transition === "same directory";
+    const closed = transition === "queued close" || transition === "closing";
+    const note = transition === "deadline" ? " Could not refresh the listing. Timed out waiting for a response."
+      : refreshed ? "" : " The original listing is unavailable.";
+    assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes).${note}`);
+    assert.deepEqual(await page.evaluate(() => [picker.result.files, picker.element.isConnected, uploads.length,
+      browses.length, selections, fieldA.value, fieldB.value]), [
+      refreshed ? [source, plain, output] : [source, plain], !closed, 1, 1, [output], output, "other.webp"
+    ]);
   });
 }
 
