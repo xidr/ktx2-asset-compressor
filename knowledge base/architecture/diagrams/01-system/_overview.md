@@ -1,7 +1,7 @@
 ---
 title: "Level 1 · Package in its environment"
 created: 2026-12-07
-updated: 2026-12-08
+updated: 2026-12-09
 status: draft
 tags: [architecture, template]
 ---
@@ -30,5 +30,6 @@ Add a short, named Markdown page beside this index. Give the page its reader que
 
 | Diagram | Parent or entry point | Status, revision, and evidence |
 |---|---|---|
+| [WebP conversion in Foundry](webp-conversion.md) | [Package map](../../current-system-map.md) | Accepted design boundary. The diagram links the native Foundry 14.371 observations. |
 
 [Package map](../../current-system-map.md) · [Subsystems](../02-subsystems/_overview.md) · [Architecture index](../../_overview.md)

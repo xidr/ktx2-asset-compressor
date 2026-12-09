@@ -23,14 +23,15 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 | Press **Convert** | Start encoding only on this action. Show the current stage and a progress bar through reading, encoding and upload. Use an indeterminate bar when a stage cannot report measurable progress. Keep the picker responsive and prevent duplicate submissions from the dialog. |
 | Save the sibling KTX2 | Refresh the listing and report the saved path and actual output size. Preserve dimensions, orientation and transparency. A larger output than the WebP is a valid result. |
 | Convert from a bound texture field | With the checkbox selected, fill that field with the saved KTX2 path. With it cleared, retain the previous value. The GM saves the parent form through its usual action. Other references keep their existing paths. |
+| Convert from a picker with no identifiable target | Disable the field option with a reason and preserve its remembered value. The GM can still create the sibling. |
+| Close the originating field during conversion | Finish the upload. If field use was requested, report the saved path, size and unavailable field. Leave other forms alone. |
 | Handle failure | Identify the failing stage and reason, including unsupported animation, unreadable input, encoding failure, denied upload or filename collision. Protect existing assets, including under concurrent requests. If upload succeeded and field selection failed, report the saved path and the field error. |
 
 ## Open design questions
 
 - Compression presets (*Smaller file* using ETC1S and *Higher detail* using UASTC), a mipmap option and their defaults are proposals.
 - The preference scope is open. Per-GM settings in the current world are proposed.
-- Decide what the GM sees when the picker has no bound field or the originating field closes during conversion.
-- Establish how to protect an existing destination when two requests target the same name. The live check observed one collision being rejected in one concurrent trial.
+- Establish how to protect an existing destination when two requests target the same name. One live trial rejected a collision. The installed local upload separates the existence check and write. [Storage assessment](../architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
 
 ## Implementation and evidence
 

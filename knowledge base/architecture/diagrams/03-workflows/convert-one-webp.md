@@ -2,42 +2,74 @@
 title: Convert one WebP to KTX2
 created: 2026-12-08
 updated: 2026-12-09
-status: draft
+status: accepted
 tags: [architecture, workflow, file-picker, ktx2]
 ---
 
 # Convert one WebP to KTX2
 
-**Planned workflow.** A GM opens the conversion dialog for `maps/inn.webp` from a tile’s File Picker. Conversion creates a sibling KTX2 and preserves the WebP. The **Use it in the current field** option controls whether the saved path fills the tile form. The GM saves the form separately. [Agreed requirements and open choices](../../../features/convert-a-webp-from-the-file-picker.md)
+**Accepted workflow.** An existing tile references `maps/inn.webp` in writable User Data. The GM wants to create `maps/inn.ktx2` and use it on that tile. The dialog owns the conversion and the picker owns the original field. [Level 2 owners](../02-subsystems/webp-conversion-owners.md) · [Feature requirements](../../../features/convert-a-webp-from-the-file-picker.md)
 
 ```mermaid
 sequenceDiagram
     actor GM
-    participant Picker as Picker adapter
+    participant Picker as Tile File Picker and adapter
+    participant Dialog as Conversion dialog and job
     participant Worker as Encoder worker
     participant Upload as Upload adapter
-    participant Foundry as Foundry User Data
-    GM->>Picker: Convert to KTX2 on maps/inn.webp
-    Picker-->>GM: Show conversion settings
-    GM->>Picker: Press Convert
-    Picker->>Worker: Decode and encode the selected WebP
-    Worker-->>Picker: KTX2 bytes
-    Picker->>Upload: Create maps/inn.ktx2
-    Upload->>Foundry: Request a new sibling asset
-    alt File created
-        Foundry-->>Upload: Saved path
-        Upload-->>Picker: Path and byte count
-        opt Use it in the current field is checked and the field is available
-            Picker-->>GM: Fill the tile field with the saved path
+    participant Data as Foundry User Data
+    participant Tile as Tile sheet
+    GM->>Picker: Click Convert to KTX2 on the inn.webp row
+    Picker->>Dialog: Exact path, directory and original field binding
+    Dialog->>Upload: Derive sibling path for preview
+    Upload-->>Dialog: maps/inn.ktx2
+    Dialog-->>GM: Show paths and remembered options
+    GM->>Dialog: Press Convert
+    Dialog->>Data: Read original WebP
+    Data-->>Dialog: Source bytes
+    Dialog->>Worker: Validate, decode and encode with captured options
+    Worker-->>Dialog: Encoded KTX2 bytes
+    Dialog->>Upload: Create the previewed sibling
+    Upload->>Data: Request file creation as GM
+    alt Creation confirmed
+        Data-->>Upload: Saved path
+        Upload-->>Dialog: Confirmed path and uploaded byte count
+        Dialog->>Picker: Refresh relevant listing and request optional selection
+        opt Field use checked and original binding still live
+            Picker->>Tile: Apply returned path through native selection
         end
-        Picker-->>GM: Refresh listing and report the saved path and any field error
-    else Name taken or write denied
-        Upload-->>Picker: Creation failed
-        Picker-->>GM: Show reason
+        Picker-->>Dialog: Listing and field outcomes
+        Dialog-->>GM: Report saved path, size and any follow-up issue
+        opt GM saves the edited tile
+            GM->>Tile: Submit normally to persist texture.src
+        end
+    else Collision or permission denied
+        Upload-->>Dialog: Upload failure
+        Dialog-->>GM: Report failure and retain field value
     end
 ```
 
-The proposed worker uses a pinned Basis Universal WebAssembly encoder. The picker supplies the exact source path and keeps native row selection and dragging available. The GM sees progress through upload and the actual saved size, which may exceed the WebP size. [Component owners](../../component-boundaries.md)
+## Native tile entry point
+
+On installed Foundry 14.371, the Appearance tab renders `texture.src` in `templates/scene/tile/appearance.hbs`. The native file input opens a picker, retains that picker instance on the element, and supplies a callback that assigns the selected path to the element’s value (`client/applications/elements/file-picker.mjs`). This gives the adapter an identity to check even if several tiles are open. At application time the originating element must still be connected to the original form and associated with the same picker. Looking up a field by name alone could write to a different tile.
+
+Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture change. Submitting the existing tile sheet reaches `DocumentSheetV2._processSubmitData`, which updates the document. Verify automatic selection in the module through this caller, including with another tile sheet open. The live observations below exercised manual native selection.
+
+## Branches the GM can observe
+
+| When | Result |
+|---|---|
+| The GM changes an option and closes the dialog before pressing **Convert** | Remember the edit. The file, field and tile retain their prior state. **Restore defaults** also takes effect immediately. |
+| The conversion is running | Show reading, encoding and upload stages. Use measured progress when available and an indeterminate bar otherwise. A second press in this dialog cannot start another job. Browsing elsewhere cannot change the captured source or destination. |
+| Reading fails, the worker detects animation, or encoding fails | Stop before upload and show the stage and reason. Preserve the WebP, any existing KTX2 and the field. |
+| The sibling exists or two GMs target the same unused name | Preserve the existing or winning file. A rejected request reports a collision and never selects the other request’s file. A verified storage-side create-if-absent mechanism remains open. |
+| Upload succeeds with field use cleared | Refresh the relevant listing and report the saved path and actual size. The tile field retains its previous value. |
+| The picker was opened without an identifiable field | Disable the field option, explain that the picker has no target field, retain its remembered value and allow file creation. |
+| The original field closes during conversion, or selection or listing refresh fails after upload | Keep the successful file result and report the specific follow-up issue. Show the saved path and size. Do not retry the upload or redirect the selection to another form. |
+| The GM closes the edited tile sheet without saving | Both files remain in User Data. The stored tile still references the WebP. |
+| The GM saves the edited tile and a player reopens the scene | Foundry loads the tile’s persisted KTX2 path. Other references continue to use their existing assets. |
+
+[Level 4 component contracts](../04-component-implementation/conversion-contracts.md)
 
 ## Acceptance checks
 
@@ -50,6 +82,8 @@ The module acceptance checks below await implementation. The native Foundry chec
 | GM converts with the field option cleared | The KTX2 is available in User Data and the tile field retains its previous value. |
 | The sibling filename already exists, including two conversions targeting the same name | Preserve the existing file. Report the collision. Verify the supported upload path can enforce this before shipping in-place output. |
 | Input is animated or unreadable, encoding fails, or the directory is read-only | Explain the failure. Preserve the source and existing destination files. A failed operation must never report success. |
+
+Also exercise the row button with a different row selected, double submission, closing before **Convert**, a standalone picker, closing the originating sheet while a second tile sheet is open, and dismissing the filled form without submitting. Check the visible outcomes above and verify the persisted tile path after reopening. For a concurrent trial, use different output bytes and verify that the downloaded sibling matches the successful request. Record this as an observation alongside the separate storage guarantee assessment.
 
 Record the module revision, Foundry build, host system and observed result for each role. [Module smoke checklist](../../../how-to/check-a-foundry-module.md) · [Workflow index](_overview.md)
 

@@ -1,7 +1,7 @@
 ---
 title: "Level 3 · Workflows"
 created: 2026-12-07
-updated: 2026-12-08
+updated: 2026-12-09
 status: draft
 tags: [architecture, template]
 ---
@@ -41,6 +41,6 @@ Add a short, named Markdown page beside this index. Give the page its reader que
 
 | Diagram | Parent or entry point | Status, revision, and evidence |
 |---|---|---|
-| [Convert one WebP to KTX2](convert-one-webp.md) | [Proposed conversion components](../../component-boundaries.md) | Planned. GM and player checks pending. |
+| [Convert one WebP to KTX2](convert-one-webp.md) | [Agreed component owners](../02-subsystems/webp-conversion-owners.md) | Accepted workflow. Native tile entry point traced on 14.371. Module checks pending. |
 
 [Subsystems](../02-subsystems/_overview.md) · [Component implementation](../04-component-implementation/_overview.md) · [Architecture index](../../_overview.md)

@@ -1,14 +1,14 @@
 ---
 title: "Architecture"
 created: 2026-12-07
-updated: 2026-12-08
+updated: 2026-12-09
 status: draft
 tags: [architecture, template]
 ---
 
 # Architecture
 
-The module currently ships its manifest and language files. The [first conversion workflow](diagrams/03-workflows/convert-one-webp.md) follows the proposed picker, encoder and upload components through creation of a sibling texture. Use the template examples for guidance when adding the module’s implementation diagrams.
+The module currently ships its manifest and language files. The [first conversion workflow](diagrams/03-workflows/convert-one-webp.md) follows the agreed [conversion owners](component-boundaries.md) through creation and optional field selection of a sibling texture. The [ownership decision](../decisions/2026-12-09-conversion-and-field-ownership.md) records the dialog and picker responsibilities. The [Level 4 contracts](diagrams/04-component-implementation/conversion-contracts.md) define the proposed inputs, outcomes, and builder checks.
 
 ## Task index
 
@@ -23,6 +23,8 @@ The module currently ships its manifest and language files. The [first conversio
 | What has been traced at a known revision? | [Baseline and evidence](migration-baseline.md) |
 | What changes are proposed, and how will each caller be verified? | [Architecture delivery plan](refactor-plan.md) |
 
+The [field-lifetime decision](../decisions/2026-12-09-conversion-field-lifetime.md) records how standalone pickers and closed tile forms behave.
+
 ## Diagrams
 
 Follow a workflow to the component that delivers its contract. Level 4 shows how that component’s code produces the observable result. Add a page to the corresponding folder and link it from the level index and its parent. [Level 1 · System or module](diagrams/01-system/_overview.md) · [Level 2 · Subsystems](diagrams/02-subsystems/_overview.md) · [Level 3 · Workflows](diagrams/03-workflows/_overview.md) · [Level 4 · Component implementation](diagrams/04-component-implementation/_overview.md)
@@ -33,7 +35,9 @@ Follow a workflow to the component that delivers its contract. Level 4 shows how
 
 ## Verified starting points
 
-Populate this table with the first real trace. Mark source traces, automated results, and live observations separately. Use “planned” for an agreed target and “pending” for an outstanding check.
+Native evidence and proposed module checks have different scopes.
 
 | Task or behavior | Status and revision | Entry points and owner | Evidence and gaps |
 |---|---|---|---|
+| Fill a tile texture field and save | Native source trace, Foundry 14.371 | Tile appearance form, native file input and document sheet | [Tile entry point and earlier manual GM/player observations](diagrams/03-workflows/convert-one-webp.md#native-tile-entry-point). Automatic module selection awaits implementation. |
+| Create a local sibling under contention | Native source trace, Foundry 14.371 | Foundry upload and local User Data storage | [Storage assessment](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition). A supported exclusive write remains open. |
