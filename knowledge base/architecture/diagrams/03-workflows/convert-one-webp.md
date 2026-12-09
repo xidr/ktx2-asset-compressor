@@ -17,6 +17,7 @@ sequenceDiagram
     participant Dialog as Conversion dialog and job
     participant Worker as Encoder worker
     participant Upload as Upload adapter
+    participant Writer as Qualified host writer
     participant Data as Foundry User Data
     participant Tile as Tile sheet
     GM->>Picker: Click Convert to KTX2 on the inn.webp row
@@ -30,9 +31,13 @@ sequenceDiagram
     Dialog->>Worker: Validate, decode and encode with captured options
     Worker-->>Dialog: Encoded KTX2 bytes
     Dialog->>Upload: Create the previewed sibling
-    Upload->>Data: Request file creation as GM
+    Upload->>Writer: Request exact sibling as GM
+    Writer->>Writer: Check Foundry authority and local destination
+    opt Authorized
+        Writer->>Data: Atomically publish complete sibling if absent
+    end
     alt Creation confirmed
-        Data-->>Upload: Saved path
+        Writer-->>Upload: Confirmed exact path
         Upload-->>Dialog: Confirmed path and uploaded byte count
         Dialog->>Picker: Refresh relevant listing and request optional selection
         opt Field use checked and original binding still live
@@ -44,8 +49,12 @@ sequenceDiagram
             GM->>Tile: Submit normally to persist texture.src
         end
     else Collision or permission denied
+        Writer-->>Upload: Rejected with reason
         Upload-->>Dialog: Upload failure
         Dialog-->>GM: Report failure and retain field value
+    else Reply lost or ambiguous
+        Upload-->>Dialog: Creation unconfirmed
+        Dialog-->>GM: Report uncertainty, leave field untouched, zero retries
     end
 ```
 
@@ -62,7 +71,7 @@ Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture chan
 | The GM changes an option and closes the dialog before pressing **Convert** | Remember the edit. The file, field and tile retain their prior state. **Restore defaults** also takes effect immediately. |
 | The conversion is running | Show reading, encoding and upload stages. Use measured progress when available and an indeterminate bar otherwise. A second press in this dialog cannot start another job. Browsing elsewhere cannot change the captured source or destination. |
 | Reading fails, the worker detects animation, or encoding fails | Stop before upload and show the stage and reason. Preserve the WebP, any existing KTX2 and the field. |
-| The sibling exists or two GMs target the same unused name | Preserve the existing or winning file. A rejected request reports a collision and never selects the other request’s file. Shipping requires a verified storage-side create-if-absent operation. The compatible mechanism remains open. |
+| The sibling exists or two GMs target the same unused name | Preserve the existing or winning file. A rejected request reports a collision and never selects the other request’s file. Shipping requires a verified storage-side create-if-absent operation. The operator-installed writer still requires qualification. |
 | Upload succeeds with field use cleared | Refresh the relevant listing and report the saved path and actual size. The tile field retains its previous value. |
 | The picker was opened without an identifiable field | Disable the field option, explain that the picker has no target field, retain its remembered value and allow file creation. |
 | The original field closes during conversion, or selection or listing refresh fails after upload | Keep the successful file result and report the specific follow-up issue. Show the saved path and size. Do not retry the upload or redirect the selection to another form. |
@@ -89,6 +98,19 @@ Live acceptance of the module is pending. The [feature record](../../../features
 Also exercise the row button with a different row selected, double submission, closing before **Convert**, a standalone picker, closing the originating sheet while a second tile sheet is open, and dismissing the filled form without submitting. Check the visible outcomes above and verify the persisted tile path after reopening. For a concurrent trial, use different output bytes and verify that the downloaded sibling matches the successful request. Record this as an observation alongside the separate storage guarantee assessment.
 
 Record the module revision, Foundry build, host system and observed result for each role. [Module smoke checklist](../../../how-to/check-a-foundry-module.md) · [Workflow index](_overview.md)
+
+### Automatic writer checks
+
+Run the host checks on the target local backend, then repeat the file, dialog and field checks through the integrated tile picker. Compare the WebP hash before and after each case.
+
+| Case | Expected result |
+|---|---|
+| Writer absent or unqualified | Convert is disabled. Clicking or submitting the dialog dispatches zero uploads. |
+| Check authority at the writer | A signed-in ordinary GM with upload permission can create the exact sibling in a permitted local folder. Missing session, disallowed role, missing upload authority or a destination outside the permitted sibling scope is rejected at the host. Verify zero file changes for each denial. |
+| Occupied sibling | Record its hash before conversion. The GM sees a collision, the hash survives and the field retains its value. |
+| Two GMs, same unused sibling, distinct valid KTX2 payloads | With both replies delivered, exactly one request confirms creation and the other reports a collision. Download the sibling and compare it with the winner’s payload. Only the winning request may apply its confirmed path to its original live field. |
+| Creation succeeds but its reply is lost, ambiguous or identifies another path | Exactly one upload is dispatched. The dialog reports **Creation unconfirmed**, preserves the field and issues zero retries, even if a later listing shows the name. |
+| Close before or after dispatch | Before dispatch expect cancellation and zero uploads even after a late encoder reply. After dispatch keep the dialog open through the final report. On exact-path confirmation refresh the listing and independently apply the path only if requested and the original binding is live. Only the GM’s normal parent-form save persists the reference. |
 
 ### Closing a running dialog
 

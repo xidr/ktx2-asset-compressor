@@ -19,7 +19,8 @@ flowchart TD
     Worker -->|Progress, KTX2 bytes or failure| Job
     Job -->|Request sibling path for preview, then creation on Convert| Upload[Upload adapter]
     Upload -->|Destination preview, then saved path and size or failure| Job
-    Upload -->|Create sibling with GM permissions| Data[Foundry User Data]
+    Upload -->|Send captured destination and bytes as GM| Writer[Qualified host writer]
+    Writer -->|Authorize and atomically create if absent| Data[Local User Data]
     Job -->|After upload, refresh and optionally apply saved path| Picker
     Picker -->|Field and listing outcomes| Job
 ```

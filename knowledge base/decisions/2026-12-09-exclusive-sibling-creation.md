@@ -1,7 +1,9 @@
 ---
 title: Require exclusive sibling creation before shipping
 date: 2026-12-09
-status: accepted
+status: replaced in part
+replaced_by: "2026-12-09-operator-installed-sibling-writer.md"
+replaced_part: "Module-only installation for automatic sibling creation"
 tags: [architecture, storage, concurrency]
 ---
 

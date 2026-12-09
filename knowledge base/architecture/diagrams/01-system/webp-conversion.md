@@ -16,8 +16,9 @@ flowchart TD
     Picker -->|Exact row path and originating field when present| Module[KTX2 Asset Compressor in the GM browser]
     GM -->|Presses Convert in the dialog| Module
     Data[Foundry User Data] -->|Source WebP bytes| Module
-    Module -->|Requests creation of a sibling KTX2 as the GM| Data
-    Data -->|Saved path or upload error| Module
+    Module -->|Requests creation as the GM| Writer[Operator-installed host writer]
+    Writer -->|Authorizes GM and publishes exact sibling only if absent| Data
+    Writer -->|Confirmed path or rejection| Module
     Module -->|Reports result| GM
     Module -->|Selects saved path when requested and field is available| Field[Originating form field]
     Field -->|Submitted value on normal GM save| Doc[Foundry document]
@@ -26,7 +27,7 @@ flowchart TD
 
 The module supplies the row action, dialog and bundled Basis Universal encoder. Dynamic Token Mask supplies the precedent for a button on the exact file row that preserves ordinary selection and dragging. The compressor runs independently of that module and of the host game system.
 
-Foundry authorizes the upload and owns the files. A successful conversion creates a sibling alongside the original WebP. **Use it in the current field** starts checked. Filling that field changes the open form. If the GM dismisses the form without saving, the KTX2 is still available and the document retains its prior reference. Players can render the saved texture. Only GMs see the conversion action.
+The host writer enforces Foundry upload authority and permitted local scope for each GM request. Convert stays disabled until the writer qualifies. A successful conversion creates a sibling alongside the original WebP. **Use it in the current field** starts checked. Filling that field changes the open form. If the GM dismisses the form without saving, the KTX2 is still available and the document retains its prior reference. Players can render the saved texture. Only GMs see the conversion action.
 
 ## Boundary checks
 
