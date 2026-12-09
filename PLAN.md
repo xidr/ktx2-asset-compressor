@@ -14,33 +14,36 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 
 ### 2. Dialog options and preferences
 
-- [ ] Show the source and exact sibling preview in both locales. Default to ETC1S with mipmaps and field use checked. Offer UASTC.
-- [ ] Persist each edit and Restore defaults per GM per world. Check rapid edits, reopening without converting, two GMs in one world and one GM across worlds. An unbound picker disables field use with a reason and preserves the saved choice.
+- [ ] Show the exact source and sibling paths in both locales. For the preview and upload, use the captured storage directory and basename, replacing only the final WebP suffix. Read the source using the exact row path, including any URL encoding.
+- [ ] Default to **Smaller file** (ETC1S) with mipmaps and field use checked. Offer **Higher detail** (UASTC) and allow mipmaps to be cleared with either preset.
+- [ ] Persist each edit in order per GM per world. Close before Convert, reopen, restore defaults and reopen again. Check two GMs in one world, one GM across worlds, and a visible error if a preference write fails. A standalone picker disables field use with a reason, preserves the saved choice and still allows file creation.
 
 ### 3. Bundled worker
 
-- [ ] Qualify Basis Universal `v2_50` (`9bebe16`) as the candidate pin. Inspect ETC1S and UASTC outputs with mipmaps on and off. Verify dimensions, orientation, transparency and mip levels with an asymmetric fixture.
-- [ ] Bundle the verified JS/WASM pair and notices. Reject animation before decoding and report malformed input and encoder failures.
+- [ ] Qualify Basis Universal `v2_50` (`9bebe16`) as the candidate pin. Inspect ETC1S and UASTC with mipmaps on and off. Verify dimensions, orientation and transparency with an asymmetric fixture. Expect lower-resolution levels with mipmaps on and only the base level with them off.
+- [ ] Bundle the verified JS/WASM pair and notices. Run encoding in a worker in the GM’s browser. Validate the WebP container and reject animation before decoding.
 
 ### 4. Dialog job and picker follow-up with simulated storage
 
-- [ ] Capture options and paths on Convert, preserve the WebP, prevent duplicate submission and report reading, encoding and upload progress. Use measured progress when available.
-- [ ] Exercise both orderings of close versus upload dispatch. Closing during encoding cancels the job, releases resources and gives one notice. A late worker reply sends zero uploads. Once dispatch wins, keep the dialog open through cleanup and the final report.
-- [ ] On confirmed creation, refresh the relevant listing and apply the returned path only if field use was checked and the original field, form and picker still match. Check cleared field use, no target, a closed tile with another open, and separate refresh and selection failures. Preserve the saved path and actual size in the report.
-- [ ] Simulate a collision and a completed write with a lost reply. Preserve the original field in both cases. Report the collision or “creation unconfirmed” and verify zero automatic retries.
+- [ ] Start work only on **Convert**. Double-submit and browse elsewhere during encoding. Verify the picker stays responsive, the WebP survives, and exactly one upload targets the previewed sibling using the captured options. The dialog shows reading, encoding and upload stages with measured progress when available and an indeterminate bar otherwise.
+- [ ] Fail the read, supply animated or malformed WebP, and force an encoder failure. Each case reports the failing stage and available reason, releases resources and sends zero uploads. Verify the field and existing files retain their original values.
+- [ ] Race close against the worker reply in both orders. Close first cancels encoding, terminates the worker, releases buffers and gives one cancellation notice. A late reply sends zero uploads. After dispatch, repeated close attempts show **Finishing upload** and keep the dialog open through cleanup and the final report. Expect one upload and one terminal outcome.
+- [ ] Only confirmed creation of the intended sibling triggers picker follow-up. Refresh the relevant live listing and independently apply the returned path through native selection if field use was checked and the original field, form and picker still match. Check cleared field use, a standalone picker, and tile A closed with tile B still open.
+- [ ] Fail the listing refresh with a valid field, then fail field selection after a successful refresh. In each case complete the independent follow-up, report the saved path and actual byte count with the specific issue, and verify one upload.
+- [ ] Simulate a denied write, a collision and a completed write with a lost or ambiguous reply. Report a confirmed rejection with its available reason. Report **creation unconfirmed** for an ambiguous result, even if the filename subsequently appears. Preserve the field in every case and verify zero automatic retries.
 
 ### 5. Storage investigation and conditional integration
 
 - [ ] Trace a supported operation to storage-side creation of the exact sibling only if absent, under normal GM permissions with module-only installation. Record the supported backend, authority and guarantee. The investigation may proceed independently.
 - [ ] Verify occupied and concurrently requested names using distinct payloads and downloaded bytes. Atomicity remains unverified after the earlier collision trial.
-- [ ] **Blocked on the verified writer.** Integrate the operation and repeat file and field checks, including source hash, mixed-case extension, encoded spaces and a valid output larger than the WebP.
+- [ ] **Blocked on the verified writer.** Integrate the operation and repeat file and field checks, including source hash, mixed-case extension, encoded spaces and a valid output larger than the WebP. Compare the preview, returned path, refreshed listing and downloaded sibling bytes. Repeat the pre- and post-dispatch file and field checks before the pilot.
 
 ### 6. Live Foundry VTT checks
 
 - [x] **Native baseline, 2026-12-08.** On Foundry 14.371, isolated GM and player sessions in `gurps-4e-x-test` (`gurps-4e-x`) verified native fixture upload, manual KTX2 tile selection and save, and rendering after reopening the scene. The compressor scaffold at `ca76430` was inactive. [Recorded observations](knowledge%20base/architecture/diagrams/03-workflows/convert-one-webp.md#native-foundry-checks-on-2026-12-08)
 - [ ] Record the operator-designated world, system and server URL for the module pilot.
-- [ ] **Module pilot · blocked on verified storage integration and environment designation.** Confirm the deployed revision and enabled module on 14.371. In a GM session, open the row from a tile, convert a transparent WebP and compare the reported path and size with the saved sibling. Check the original WebP hash. With field use cleared, verify the original field value.
-- [ ] Dismiss and save the edited tile in separate runs. Reopen the scene and verify the persisted path for each case. In isolated GM and player sessions, check dimensions, orientation and transparency. Confirm only the GM sees the conversion action. Record role, action, expectation, observation and any reason a check is pending. [Live procedure](knowledge%20base/how-to/run-live-foundry-checks/run-live-foundry-checks.md)
+- [ ] **Module pilot · blocked on verified storage integration and environment designation.** Confirm the deployed revision and enabled module on 14.371. In a GM session, open the row from a tile, convert a transparent WebP and compare the reported path and size with the saved sibling. Verify both files appear in the refreshed picker and the original WebP hash matches. With field use cleared, verify the original field value.
+- [ ] Dismiss and save the edited tile in separate runs. Reopen the scene. After dismissal the tile still uses the WebP. Only a normal parent-form save persists the KTX2 path. Other tiles keep their original references in both cases. In isolated GM and player sessions, check dimensions, orientation and transparency. Confirm only the GM sees the conversion action. Record role, action, expectation, observation and any reason a check is pending. [Live procedure](knowledge%20base/how-to/run-live-foundry-checks/run-live-foundry-checks.md)
 
 The planner commits tested changes and requests a fresh review for each batch. Run applicable metadata, locale, targeted behavior and full suite checks. Record gaps separately from observations. Only batch 1 is approved for implementation, with a Standard builder.
 
