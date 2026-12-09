@@ -8,7 +8,7 @@ tags: [architecture, module, file-picker, ktx2]
 
 # WebP conversion in Foundry
 
-Who controls conversion, creation of the sibling file, and the saved texture reference? This is the agreed design boundary for the first conversion on Foundry 14.371. The [package map](../../current-system-map.md) describes the installed scaffold. The [Level 2 diagram](../02-subsystems/webp-conversion-owners.md) shows the agreed component owners.
+Who controls conversion, creation of the sibling file, and the saved texture reference? This is the agreed design boundary for the first conversion on Foundry 14.371. The [package map](../../current-system-map.md) identifies the module entry point and piloted runtime. The [Level 2 diagram](../02-subsystems/webp-conversion-owners.md) shows the agreed component owners.
 
 ```mermaid
 flowchart TD
@@ -35,4 +35,4 @@ The module offers conversion to an eligible GM. Foundry enforces native upload p
 - With field use checked, save the tile and reopen the scene as a player. Verify the KTX2 renders with the source dimensions, orientation and transparency. Check the player picker has no conversion action.
 - Convert the same WebP in two GM dialogs. Verify distinct previews, confirmed paths and downloaded payloads. If the generated names coincide, an occupied name may be rejected or overlapping placements may replace bytes. [Native upload checks](../03-workflows/convert-one-webp.md#native-upload-checks)
 
-Native upload, manual field selection and rendering have live evidence on 14.371. One concurrent upload was rejected in one trial. The module’s UUID workflow still needs integrated verification. [Native observations](../03-workflows/convert-one-webp.md#native-foundry-checks-on-2026-12-08) · [Feature requirements](../../../features/convert-a-webp-from-the-file-picker.md)
+Native upload, manual field selection and rendering have live evidence on 14.371. One concurrent upload was rejected in one trial. The module’s UUID workflow passed isolated upload checks and the live GM/player pilot. [Native integration](../../architecture-delivery-plan.md#native-upload-integration) · [Module pilot](../03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09) [Native observations](../03-workflows/convert-one-webp.md#native-foundry-checks-on-2026-12-08) · [Feature requirements](../../../features/convert-a-webp-from-the-file-picker.md)

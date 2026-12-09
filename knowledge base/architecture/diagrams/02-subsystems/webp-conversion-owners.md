@@ -18,11 +18,11 @@ flowchart TD
     Job -->|Static WebP candidate bytes and encoding options| Worker[Encoder worker]
     Worker -->|Progress, KTX2 bytes or failure| Job
     Job -->|Request UUID sibling for preview, then upload on Convert| Upload[Upload adapter]
-    Upload -->|Destination preview, then saved path and size or failure| Job
+    Upload -->|Preview, then native success path or failure outcome| Job
     Upload -->|Send captured destination and bytes as GM| Writer[Native Foundry FilePicker upload]
     Writer -->|Check permission and name before placement| Data[Local User Data]
-    Job -->|After upload, refresh and optionally apply saved path| Picker
+    Job -->|After matching reply to preview, refresh and optionally apply path| Picker
     Picker -->|Field and listing outcomes| Job
 ```
 
-See the [component responsibilities and accepted options](../../component-boundaries.md) for the installed picker precedent and native Foundry integration points. Exercise the components together through the [tile conversion workflow](../03-workflows/convert-one-webp.md). Module checks await implementation.
+See the [component responsibilities and accepted options](../../component-boundaries.md) for the installed picker precedent and native Foundry integration points. Exercise the components together through the [tile conversion workflow](../03-workflows/convert-one-webp.md). The [live module pilot](../03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09) verified the tile path. The [audit](../../2026-12-09-conversion-conformance-audit.md) records three picker follow-up gaps.

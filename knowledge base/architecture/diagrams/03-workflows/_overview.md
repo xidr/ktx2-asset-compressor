@@ -41,6 +41,6 @@ Add a short, named Markdown page beside this index. Give the page its reader que
 
 | Diagram | Parent or entry point | Status, revision, and evidence |
 |---|---|---|
-| [Convert one WebP to KTX2](convert-one-webp.md) | [Agreed component owners](../02-subsystems/webp-conversion-owners.md) | Accepted workflow. Native tile entry point traced on 14.371. Module checks pending. |
+| [Convert one WebP to KTX2](convert-one-webp.md) | [Agreed component owners](../02-subsystems/webp-conversion-owners.md) | Accepted workflow. Native tile entry point traced on 14.371. The [GM/player pilot](convert-one-webp.md#live-module-pilot-on-2026-12-09) passed at `59dd000`. |
 
 [Subsystems](../02-subsystems/_overview.md) · [Component implementation](../04-component-implementation/_overview.md) · [Architecture index](../../_overview.md)

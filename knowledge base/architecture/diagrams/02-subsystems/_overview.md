@@ -31,6 +31,6 @@ Add a short, named Markdown page beside this index. Give the page its reader que
 
 | Diagram | Parent or entry point | Status, revision, and evidence |
 |---|---|---|
-| [WebP conversion owners](webp-conversion-owners.md) | [Level 1 conversion boundary](../01-system/webp-conversion.md) | Agreed handoffs for the GM picker workflow. Module checks await implementation. |
+| [WebP conversion owners](webp-conversion-owners.md) | [Level 1 conversion boundary](../01-system/webp-conversion.md) | Agreed handoffs for the GM picker workflow. The [module pilot](../03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09) exercised the tile workflow. |
 
 [Package view](../01-system/_overview.md) · [Workflows](../03-workflows/_overview.md) · [Architecture index](../../_overview.md)

@@ -8,12 +8,13 @@ tags: [architecture, template]
 
 # Architecture
 
-The module currently ships its manifest and language files. The [first conversion workflow](diagrams/03-workflows/convert-one-webp.md) follows the agreed [conversion owners](component-boundaries.md) through creation and optional field selection of a sibling texture. The [ownership decision](../decisions/2026-12-09-conversion-and-field-ownership.md) records the dialog and picker responsibilities. The [Level 4 contracts](diagrams/04-component-implementation/conversion-contracts.md) define the accepted inputs, outcomes, and builder checks.
+The module adds a native File Picker row action, encodes a static WebP in the GM’s browser and saves a UUID-named KTX2 through Foundry upload. The [first conversion workflow](diagrams/03-workflows/convert-one-webp.md) follows the agreed [conversion owners](component-boundaries.md) through creation and optional field selection of a sibling texture. The [ownership decision](../decisions/2026-12-09-conversion-and-field-ownership.md) records the dialog and picker responsibilities. The [Level 4 contracts](diagrams/04-component-implementation/conversion-contracts.md) define the accepted inputs, outcomes, and builder checks.
 
 ## Task index
 
 | Reader's question | Start here |
 |---|---|
+| Where does the shipped conversion diverge from its contracts? | [WebP conversion architecture audit](2026-12-09-conversion-conformance-audit.md) |
 | Which findings remain from the WebP conversion design review? | [WebP conversion design review](2026-12-09-webp-conversion-design-review.md) |
 | What is this package and where does it meet Foundry or another package? | [Current system or module map](current-system-map.md) |
 | Which component owns a behavior, and who calls it? | [Component boundaries](component-boundaries.md) |
@@ -38,9 +39,9 @@ Follow a workflow to the component that delivers its contract. Level 4 shows how
 
 ## Verified starting points
 
-Native Foundry observations are recorded below. The module’s native upload has passed isolated integration checks. Live module acceptance is pending.
+The isolated native-upload checks and the Foundry 14.371 GM/player pilot passed. The [audit at `b05e061`](2026-12-09-conversion-conformance-audit.md) identifies three open cases after upload confirmation.
 
 | Task or behavior | Status and revision | Entry points and owner | Evidence and gaps |
 |---|---|---|---|
-| Fill a tile texture field and save | Native source trace, Foundry 14.371 | Tile appearance form, native file input and document sheet | [Tile entry point and earlier manual GM/player observations](diagrams/03-workflows/convert-one-webp.md#native-tile-entry-point). The integrated fixture confirms automatic field selection. Live tile save and dismissal are pending. |
+| Fill a tile texture field and save | Live module pilot, `59dd000`, Foundry 14.371 | Tile appearance form, native file input and document sheet | The GM saved and dismissed separate tile edits. Both roles rendered the saved texture after reload. [Tile entry point](diagrams/03-workflows/convert-one-webp.md#native-tile-entry-point) · [Pilot results](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09) |
 | Create a local sibling under contention | Native source trace, Foundry 14.371 | Foundry upload and local User Data storage | [Storage assessment](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition). [Native upload integration](architecture-delivery-plan.md#native-upload-integration) records independent two-GM uploads on local User Data. |

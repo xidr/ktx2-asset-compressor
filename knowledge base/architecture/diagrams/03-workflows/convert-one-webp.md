@@ -32,26 +32,32 @@ sequenceDiagram
     Data-->>Dialog: Source bytes
     Dialog->>Worker: Validate, decode and encode with captured options
     Worker-->>Dialog: Encoded KTX2 bytes
+    Dialog->>Dialog: Retain encoded byte length for the report
     Dialog->>Upload: Create the previewed sibling
     Upload->>Writer: Submit previewed filename and bytes as GM
     Writer->>Writer: Check upload permission and local destination
     opt Authorized
         Writer->>Data: Check for occupied name, then place file
     end
-    alt Native success reply matches preview
-        Writer-->>Upload: Confirmed exact path
-        Upload-->>Dialog: Confirmed path and uploaded byte count
-        Dialog->>Picker: Refresh relevant listing and request optional selection
-        opt Field use checked and original binding still live
-            Picker->>Tile: Apply returned path through native selection
-        end
-        Picker-->>Dialog: Listing and field outcomes
-        Dialog-->>GM: Report saved path, size and any follow-up issue
-        opt GM saves the edited tile
-            GM->>Tile: Submit normally to persist texture.src
+    alt Native success
+        Writer-->>Upload: Success with reported path
+        Upload-->>Dialog: Created status and reported path
+        Dialog->>Dialog: Compare reported path with frozen preview
+        alt Paths match
+            Dialog->>Picker: Refresh relevant listing and request optional selection
+            opt Field use checked and original binding still live
+                Picker->>Tile: Apply returned path through native selection
+            end
+            Picker-->>Dialog: Listing and field outcomes
+            Dialog-->>GM: Report saved path, encoded size and any follow-up issue
+            opt GM saves the edited tile
+                GM->>Tile: Submit normally to persist texture.src
+            end
+        else Path missing or different
+            Dialog-->>GM: Creation unconfirmed, field untouched, zero retries
         end
     else Collision or permission denied
-        Writer-->>Upload: Rejected with reason
+        Writer-->>Upload: Rejected with available reason
         Upload-->>Dialog: Upload failure
         Dialog-->>GM: Report failure and retain field value
     else Reply lost or ambiguous
@@ -64,7 +70,7 @@ sequenceDiagram
 
 On installed Foundry 14.371, the Appearance tab renders `texture.src` in `templates/scene/tile/appearance.hbs`. The native file input opens a picker, retains that picker instance on the element, and supplies a callback that assigns the selected path to the element’s value (`client/applications/elements/file-picker.mjs`). This gives the adapter an identity to check even if several tiles are open. At application time the originating element must still be connected to the original form and associated with the same picker. Looking up a field by name alone could write to a different tile.
 
-Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture change. Submitting the existing tile sheet reaches `DocumentSheetV2._processSubmitData`, which updates the document. Verify automatic selection in the module through this caller, including with another tile sheet open. The live observations below exercised manual native selection.
+Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture change. Submitting the existing tile sheet reaches `DocumentSheetV2._processSubmitData`, which updates the document. The earlier native trial exercised manual selection. The module pilot exercised automatic selection, ordinary save and dismissal, and a closed originating sheet with another tile still open. [Native trial](#native-foundry-checks-on-2026-12-08) · [Module pilot](#live-module-pilot-on-2026-12-09)
 
 ## Branches the GM can observe
 
@@ -83,7 +89,7 @@ Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture chan
 
 Closing during encoding cancels the job. Once upload starts, the dialog stays open through the final report. [Dialog ownership](../../component-boundaries.md#closing-the-conversion-dialog)
 
-[Proposed picker adapter trace](../04-component-implementation/conversion-contracts.md#applying-a-confirmed-path-in-the-picker) · [Level 4 component contracts](../04-component-implementation/conversion-contracts.md)
+[Shipped picker adapter trace](../04-component-implementation/conversion-contracts.md#applying-a-confirmed-path-in-the-picker) · [Level 4 component contracts](../04-component-implementation/conversion-contracts.md)
 
 ## Acceptance checks
 
