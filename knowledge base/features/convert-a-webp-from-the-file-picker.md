@@ -3,7 +3,7 @@ title: Convert a WebP from the File Picker
 created: 2026-12-09
 updated: 2026-12-09
 tags: [feature, file-picker, ktx2]
-status: accepted
+status: done
 source: Maintainer discussion and live Foundry checks, December 2026
 ---
 
@@ -35,12 +35,14 @@ Integrate the previewed UUID path with native FilePicker upload under ordinary G
 
 ## Implementation and evidence
 
-The task branch connects the GM picker row, remembered options and bundled browser worker to Foundry’s native FilePicker upload. Two authenticated GMs saved independent ETC1S and UASTC outputs through the installed 14.371 upload route in an isolated integration test. The tests compare the reported path and byte count with the stored file, check the original field and preserve the source and plain sibling. [Native upload results](../architecture/architecture-delivery-plan.md#native-upload-integration) · [Encoder qualification](../architecture/architecture-delivery-plan.md#bundled-encoder-qualification)
+The module connects the GM picker row, remembered options and bundled browser worker to Foundry’s native FilePicker upload. Two authenticated GMs saved independent ETC1S and UASTC outputs through the installed 14.371 upload route in an isolated integration test. The tests compare the reported path and byte count with the stored file, check the original field and preserve the source and plain sibling. [Native upload results](../architecture/architecture-delivery-plan.md#native-upload-integration) · [Encoder qualification](../architecture/architecture-delivery-plan.md#bundled-encoder-qualification)
 
 Browser fixtures verified that the original picker still targets tile A after its form moves into a detached window with tile B open. They also checked folder previews containing spaces and literal percent signs, preference isolation between GMs and worlds, and immediate restore and reopen. [Picker and preference tests](../../tests/file-picker.test.mjs)
 
 An offline Chromium check used Foundry 14.371’s installed dialog class with a fixture application shell. During a simulated upload, both Escape and the footer Close button kept the dialog open. After the simulated upload confirmed the requested path, the dialog reported the 405-byte output, the picker refreshed once and the original field received the returned path once.
 
-The native upload regression verified the filename warning, disabled **Convert** and zero uploads. Independent review passed. Revision `59dd000` is deployed and enabled. The active world still supplied the scaffold manifest after client reload. Live tile and player acceptance awaits a world relaunch through Setup. [Filename regression evidence](../architecture/architecture-delivery-plan.md#native-upload-integration) · [Live GM/player checks](../architecture/diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
+The native upload regression verified the filename warning, disabled **Convert** and zero uploads. Independent review passed. [Filename regression evidence](../architecture/architecture-delivery-plan.md#native-upload-integration)
+
+In the live 14.371 GURPS pilot at `59dd000`, the GM converted the WebP using both presets and matched each reported path and size to the listing and download. The original WebP and plain sibling survived. The GM verified save, dismissal and preference restore. Converting after closing the original tile or from a standalone picker left both stored tile paths intact. Both roles rendered the saved tile after reload, and the player had no conversion controls under normal world permissions. [Live pilot results](../architecture/diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
 
 The dialog waits up to two minutes for upload confirmation after dispatch or the last increase in transferred bytes. On expiry it reports **Creation unconfirmed**, leaves the field alone and issues no retry. After confirmed creation, the picker waits up to 15 seconds for the listing reply. On expiry it still checks the original field and the dialog reports the saved path, size and refresh issue. A late reply cannot change either outcome.

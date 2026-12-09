@@ -16,7 +16,8 @@ The first caller is an existing tile’s native texture picker on Foundry 14.371
 - [x] Fix filenames that native multipart upload changes and verify that the dialog starts zero uploads for them. [Filename regression](#native-upload-integration)
 - [x] Complete fresh independent review of the filename fix.
 - [x] Deploy the reviewed module to the served checkout at `59dd000` and verify the served upload adapter against the installed file.
-- [ ] Run the designated GM/player pilot. Record the deployed revision, field use, normal tile save or dismissal, player rendering after reload and GM-only controls. [Pilot procedure and acceptance](diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
+- [x] Verify GM conversion, field selection, normal tile save and dismissal, and rendering after reload on the deployed module. [Live pilot results](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
+- [x] Verify player rendering after reload and GM-only controls under the world’s normal permissions in an isolated player session. Record console observations. [Live pilot results](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
 
 ## Native upload integration
 
@@ -64,10 +65,10 @@ Disposable fixtures are under `worlds/gurps-4e-x-test/assets/ktx2-writer-qualifi
 
 The task branch pins the single-threaded WASM32 encoder from Basis Universal `v2_50` at `9bebe16726b3a61c8c213eeee3b7cffb462ef34e`. Its ETC1S and UASTC presets accept up to 12,582,912 source pixels. The [bundled encoder record](../../vendor/basis-universal/README.md) lists the upstream source, file hashes and notices.
 
-The browser worker encoded a 64 × 32 WebP with opaque, semitransparent and transparent regions. All four combinations of preset and mipmap setting opened in the installed Foundry 14.371 KTX2 transcoder in an offline check. Each produced one level with mipmaps off and seven with mipmaps on. RGBA samples retained the expected orientation and alpha values, and all four outputs transcoded to BC7. The live GM/player pilot remains in the [tile workflow](diagrams/03-workflows/convert-one-webp.md#acceptance-checks).
+The browser worker encoded a 64 × 32 WebP with opaque, semitransparent and transparent regions. All four combinations of preset and mipmap setting opened in the installed Foundry 14.371 KTX2 transcoder in an offline check. Each produced one level with mipmaps off and seven with mipmaps on. RGBA samples retained the expected orientation and alpha values, and all four outputs transcoded to BC7. The live results are recorded in the tile workflow. [Live module pilot](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
 
 ## Designated GM/player pilot
 
-The operator designated Foundry 14.371 world `gurps-4e-x-test`, system `gurps-4e-x`, at `https://foundry-dev.xidriel.me` for the module pilot. The GM enabled the module at `59dd000` and accepted Foundry’s reload prompt. The served manifest lists `scripts/main.mjs` and the served upload adapter matches the installed SHA-256. After reload, the world reported the module active with an empty entry-point list and the browser had loaded no compressor entry point. The pilot awaits a Setup administrator relaunch of the designated world. Tile save, dismissal, player rendering and role visibility remain open. [Live acceptance](diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
+The operator designated Foundry 14.371 world `gurps-4e-x-test`, system `gurps-4e-x`, at `https://foundry-dev.xidriel.me` for the module pilot. The GM enabled the module at `59dd000`. The served manifest listed `scripts/main.mjs` and the served upload adapter matched the installed SHA-256. The first client reload still used the running world’s empty entry-point list. After the operator relaunched the world from Setup, GM reload loaded `scripts/main.mjs` and the native conversion action appeared. The GM save, dismissal and original-field checks passed. Both roles rendered the saved KTX2 after reload, and the player had no conversion controls under the world’s normal permissions. The pilot console logs showed only pre-existing missing assets on the world’s active scene. [Live pilot results](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
 
 [Accepted ownership](component-boundaries.md) · [Architecture index](_overview.md)
