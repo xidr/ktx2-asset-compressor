@@ -21,19 +21,30 @@ tags: [architecture, file-picker, ktx2, conversion]
 
 ## Conversion result
 
+### Applying a confirmed path in the picker
+
+**Proposed** · One internal call from the [tile workflow](../03-workflows/convert-one-webp.md#native-tile-entry-point). After upload, the dialog keeps the confirmed path and byte count. It calls the picker adapter with that path, the field-use choice captured on Convert, and the original picker context. The adapter returns two outcomes. This sketch uses an illustrative method name.
+
 ```mermaid
 flowchart TD
-    Submit[Press Convert] --> Guard{Job already running?}
-    Guard -->|Yes| Busy[Keep existing job]
-    Guard -->|No| Read[Read source and encode]
-    Read -->|Failure| Reason[Report stage and reason]
-    Read -->|KTX2 bytes| Upload[Request exclusive sibling creation]
-    Upload -->|Confirmed rejection| Reason
-    Upload -->|Unconfirmed response| Unknown[Report uncertain save and destination]
-    Upload -->|Confirmed creation| Saved[Retain returned path and byte count]
-    Saved --> Picker[Refresh listing and optionally fill original field]
-    Picker --> Report[Report saved file and each follow-up outcome]
+    Call["Proposed · Picker adapter<br/>finishInPicker(maps/inn.ktx2, useField, original)"] --> Listing{"Original picker still showing<br/>the source directory?"}
+    Listing -->|Yes| Refresh["Refresh that listing<br/>Record refreshed or refresh error"]
+    Listing -->|No| Skip["Record listing unavailable"]
+    Refresh --> Choice{"Use original field?"}
+    Skip --> Choice
+    Choice -->|No| Off["Field skipped"]
+    Choice -->|Yes| Identity{"Same connected field,<br/>original form and picker instance?"}
+    Identity -->|"No · tile A closed, B still open"| Gone["Field unavailable<br/>Leave tile B untouched"]
+    Identity -->|Yes| Select["Apply confirmed path once<br/>through native selection"]
+    Select -->|Success| Applied["Field applied"]
+    Select -->|Error| Failed["Field error"]
+    Off --> Return["Return listing and field outcomes to dialog"]
+    Gone --> Return
+    Applied --> Return
+    Failed --> Return
 ```
+
+Refresh errors are captured locally so field handling still runs. Immediately before selection, verify that the captured field is connected, still belongs to the captured form, and still identifies the same picker that opened the job. A callback held from an old picker or a matching field name in tile B is insufficient. Exercise a failed refresh followed by successful selection, and a successful refresh followed by an unavailable field or selection error. In each case the dialog reports the saved file once. [Field-lifetime decision](../../../decisions/2026-12-09-conversion-field-lifetime.md)
 
 A confirmed file result survives a failed field callback or listing refresh. An unconfirmed upload cannot select a path or trigger an automatic retry. Finding the name in a later listing cannot establish which request wrote it.
 

@@ -27,4 +27,15 @@ These are the agreed responsibilities for the first workflow. The [ownership dec
 
 The installed Dynamic Token Mask adapter at `8bbcc17` takes the exact row path and handles its button’s click and drag events in `scripts/mask-file-picker.mjs`. In Foundry 14.371, `client/applications/elements/file-picker.mjs` opens the picker with a selection callback. The native picker submission in `client/applications/apps/file-picker.mjs` supports both a field and a callback. A callback alone does not establish that its originating form is still open. The [tile workflow](diagrams/03-workflows/convert-one-webp.md#native-tile-entry-point) traces the binding and names the outstanding module check.
 
+## Open decision on closing the conversion dialog
+
+**Proposed, awaiting the maintainer’s choice.** Let the GM cancel while the work is still in the browser. Once the upload request has been sent, keep the dialog available to report what happened to the file.
+
+| When the GM tries to close | Proposed GM experience and owner |
+|---|---|
+| During encoding | Close the dialog and notify the GM that conversion was canceled before upload. The dialog-owned job marks the run canceled before terminating the worker and releasing its buffers. It ignores late worker replies and never dispatches that run’s upload or field update. |
+| With an upload in flight | Keep the dialog open and show “Finishing upload.” The dialog-owned job waits for the upload adapter’s outcome. On confirmed creation it asks the picker to finish against the original binding and reports the saved path, size and any field or refresh issue. On rejection it reports the available reason. On an ambiguous response it reports creation unconfirmed and leaves the field alone. The job releases resources, displays the outcome and allows normal close. |
+
+The job claims the upload stage immediately before dispatch so a close racing the worker’s final reply has one outcome. After dispatch, closing the UI cannot recall a storage write. Keeping the dialog visible preserves one owner for completion, cleanup and reporting. An alternative is to defer closing during both stages, which also preserves one owner but makes the GM wait for unwanted encoding. The maintainer’s choice will determine the busy-close acceptance checks.
+
 [Component handoffs](diagrams/02-subsystems/webp-conversion-owners.md) · [Package context](current-system-map.md) · [Follow one conversion](diagrams/03-workflows/convert-one-webp.md)

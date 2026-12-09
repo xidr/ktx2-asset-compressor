@@ -69,7 +69,9 @@ Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture chan
 | The GM closes the edited tile sheet without saving | Both files remain in User Data. The stored tile still references the WebP. |
 | The GM saves the edited tile and a player reopens the scene | Foundry loads the tile’s persisted KTX2 path. Other references continue to use their existing assets. |
 
-[Level 4 component contracts](../04-component-implementation/conversion-contracts.md)
+Closing the running conversion dialog is an [open owner decision](../../component-boundaries.md#open-decision-on-closing-the-conversion-dialog).
+
+[Proposed picker adapter trace](../04-component-implementation/conversion-contracts.md#applying-a-confirmed-path-in-the-picker) · [Level 4 component contracts](../04-component-implementation/conversion-contracts.md)
 
 ## Acceptance checks
 

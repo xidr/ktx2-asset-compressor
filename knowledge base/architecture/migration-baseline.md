@@ -1,18 +1,18 @@
 ---
 title: "Implementation baseline and verification"
 created: 2026-12-07
-updated: 2026-12-07
-status: draft
-tags: [architecture, template]
+updated: 2026-12-09
+status: active
+tags: [architecture, verification, file-picker]
 ---
 
 # Implementation baseline and verification
 
-Use this record when documenting shipped behavior or preparing a migration. Pin the package revision, the scope of the inventory, and any relevant Foundry or host-system version.
+On 2026-12-08, separate GM and player sessions exercised Foundry 14.371 in the `gurps-4e-x-test` world using the `gurps-4e-x` system. The installed compressor was inactive at `ca76430`. The GM browser generated the UASTC fixture with the Khronos WebAssembly library shipped with Foundry. [Dated trial and setup](diagrams/03-workflows/convert-one-webp.md#native-foundry-checks-on-2026-12-08)
 
-| Workflow or capability | Entry point and owner | Source revision | Evidence type and result | Unchecked callers or roles |
-|---|---|---|---|---|
-
-Source inspection establishes a code path. An automated result establishes what its test exercised. For live observations, record the build actually served, the role, the action, and the observed outcome. Link evidence at its own revision if it predates this baseline.
-
-When adopting an existing knowledge base, retain its dated baselines and link to them from this record. [Document existing architecture](../how-to/architecture/document-existing-architecture.md) · [Package map](current-system-map.md)
+| Scope | Observation or pending check |
+|---|---|
+| GM upload | User Data listed the 564-byte WebP and 8,400-byte KTX2. A later hash check confirmed the original WebP bytes. [Upload observation](diagrams/03-workflows/convert-one-webp.md#native-foundry-checks-on-2026-12-08) |
+| GM save and player render | The GM manually selected the KTX2 and submitted the tile. After reload and reopening the scene, both clients saw the saved path, 128 × 64 dimensions, the expected quadrant orientation and transparency. [GM and player observations](diagrams/03-workflows/convert-one-webp.md#native-foundry-checks-on-2026-12-08) |
+| Existing or contested filename | A sequential duplicate was rejected and the existing hash survived. In one concurrent trial, one request was rejected and the downloaded bytes matched the successful request. Exclusive creation remains unverified. [Collision observations](diagrams/03-workflows/convert-one-webp.md#native-foundry-checks-on-2026-12-08) · [Storage source trace](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition) |
+| Pending module behavior | The GM-only row, dialog, preferences, bundled encoder, automatic field application and player absence of controls await implementation and testing. The conversion pilot also requires a verified writer. [Module acceptance checks](diagrams/03-workflows/convert-one-webp.md#acceptance-checks) · [Delivery dependencies](refactor-plan.md#storage-integration-is-blocked) |

@@ -43,4 +43,4 @@ Native Foundry observations are recorded below. The module acceptance checks awa
 | Task or behavior | Status and revision | Entry points and owner | Evidence and gaps |
 |---|---|---|---|
 | Fill a tile texture field and save | Native source trace, Foundry 14.371 | Tile appearance form, native file input and document sheet | [Tile entry point and earlier manual GM/player observations](diagrams/03-workflows/convert-one-webp.md#native-tile-entry-point). Automatic module selection awaits implementation. |
-| Create a local sibling under contention | Native source trace, Foundry 14.371 | Foundry upload and local User Data storage | [Storage assessment](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition). A supported exclusive write remains open. |
+| Create a local sibling under contention | Native source trace, Foundry 14.371 | Foundry upload and local User Data storage | [Storage assessment](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition). [Writer integration is blocked](refactor-plan.md#storage-integration-is-blocked) pending a supported exclusive operation. |
