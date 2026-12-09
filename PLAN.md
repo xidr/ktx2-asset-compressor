@@ -1,6 +1,6 @@
 # Picker conversion conformance on Foundry 14.371
 
-The approved plan uses fresh CLI builders and independent read-only CLI reviewers. Checkout `.worktree/picker-conformance/` on `task/picker-conformance` branches from `92ff3a0` on `task/architecture-webp-conversion`. This architecture revision has the same runtime and tests as audited baseline `b05e061`. The user authorized execution through Batch 2.
+The approved plan uses fresh CLI builders and independent read-only CLI reviewers. Checkout `.worktree/picker-conformance/` on `task/picker-conformance` branches from `92ff3a0` on `task/architecture-webp-conversion`. This architecture revision has the same runtime and tests as audited baseline `b05e061`. The user authorized execution through Batch 3.
 
 ## Contracts and constraints
 
@@ -22,3 +22,4 @@ For each batch first run the permanent regression against the audited runtime, t
 
 1. Direct picker ownership shipped on the task branch at `cb2a510`. The caller regression reproduced a second field change on `b05e061`, while the dismissal control passed. All 58 tests passed with Foundry 14.371 and headless Chromium after the fix. The independent CLI reviewer reported no findings.
 2. Confirmed upload reporting passed 61 checks at `d1807b0` on Foundry 14.371 with headless Chromium. Both stalled caller regressions failed on the audited runtime. The independent reviewer found a missing native tile-picker control for dismissal before confirmation. The user approved a test-only follow-up. Keep the dismissal-during-browse case and add a separate tile-row conversion that dismisses the picker while upload is pending and leaves the original field connected. Verify one upload, one application to that field, and the saved path and byte count with the listing-unavailable notice. Run the full suite and assign a fresh CLI reviewer.
+   The follow-up at `5cc8f43` passed all 62 tests. A fresh CLI reviewer confirmed that the native tile-picker coverage gap was closed.
