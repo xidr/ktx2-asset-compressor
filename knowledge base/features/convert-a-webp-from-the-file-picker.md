@@ -21,6 +21,7 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 | Open the dialog | Show the source and output paths. The initial preset is **Smaller file** (ETC1S), with **Higher detail** (UASTC) available. **Mipmaps** and **Use it in the current field** start checked. Conversion always retains the original WebP. The maintainer dropped the proposed source-replacement checkbox after checking Foundry’s file operations. |
 | Change options, close the dialog and reopen it | Foundry remembers each change for this GM in this world, including the field checkbox, even when the GM closes the dialog before converting. **Restore defaults** displays and saves the original values. |
 | Press **Convert** | Start encoding only on this action. Show the current stage and a progress bar through reading, encoding and upload. Use an indeterminate bar when a stage cannot report measurable progress. Keep the picker responsive and prevent duplicate submissions from the dialog. |
+| Close the conversion dialog while it is running | During encoding, cancel and notify the GM before upload. Once upload starts, keep the dialog open through its final report. [Close behavior and acceptance checks](../architecture/diagrams/03-workflows/convert-one-webp.md#closing-a-running-dialog) |
 | Save the sibling KTX2 | Refresh the listing and report the saved path and actual output size. Preserve dimensions, orientation and transparency. A larger output than the WebP is a valid result. |
 | Convert from a bound texture field | With the checkbox selected, fill that field with the saved KTX2 path. With it cleared, retain the previous value. The GM saves the parent form through its usual action. Other references keep their existing paths. |
 | Convert from a picker with no identifiable target | Disable the field option with a reason and preserve its remembered value. The GM can still create the sibling. |
@@ -29,7 +30,7 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 
 ## Shipping condition
 
-Ship conversion only after verifying a supported storage-side create-if-absent operation for the exact sibling name under normal GM permissions and module-only installation. The compatible operation remains the planner’s open question. The native 14.371 local upload separates the existence check and write. One concurrent trial rejected a collision. [Storage assessment](../architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
+Ship conversion only after verifying a supported storage-side create-if-absent operation for the exact sibling name under normal GM permissions and module-only installation. Storage integration and the live conversion pilot are blocked pending that evidence. [Delivery dependencies](../architecture/refactor-plan.md#storage-integration-is-blocked) The native 14.371 local upload separates the existence check and write. One concurrent trial rejected a collision. [Storage assessment](../architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
 
 ## Implementation and evidence
 

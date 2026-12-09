@@ -69,7 +69,7 @@ Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture chan
 | The GM closes the edited tile sheet without saving | Both files remain in User Data. The stored tile still references the WebP. |
 | The GM saves the edited tile and a player reopens the scene | Foundry loads the tile’s persisted KTX2 path. Other references continue to use their existing assets. |
 
-Closing the running conversion dialog is an [open owner decision](../../component-boundaries.md#open-decision-on-closing-the-conversion-dialog).
+Closing during encoding cancels the job. Once upload starts, the dialog stays open through the final report. [Dialog ownership](../../component-boundaries.md#closing-the-conversion-dialog)
 
 [Proposed picker adapter trace](../04-component-implementation/conversion-contracts.md#applying-a-confirmed-path-in-the-picker) · [Level 4 component contracts](../04-component-implementation/conversion-contracts.md)
 
@@ -89,6 +89,18 @@ The module acceptance checks below await implementation. The native Foundry chec
 Also exercise the row button with a different row selected, double submission, closing before **Convert**, a standalone picker, closing the originating sheet while a second tile sheet is open, and dismissing the filled form without submitting. Check the visible outcomes above and verify the persisted tile path after reopening. For a concurrent trial, use different output bytes and verify that the downloaded sibling matches the successful request. Record this as an observation alongside the separate storage guarantee assessment.
 
 Record the module revision, Foundry build, host system and observed result for each role. [Module smoke checklist](../../../how-to/check-a-foundry-module.md) · [Workflow index](_overview.md)
+
+### Closing a running dialog
+
+Use a controllable worker and upload adapter to exercise both sides of dispatch. Keep field use checked and the original tile open unless the case says otherwise. Repeat the file and field checks with the verified storage operation before the pilot.
+
+| GM action and timing | File, field and visible result |
+|---|---|
+| Close during encoding, then deliver a late worker reply | The dialog closes and the GM receives one cancellation notice. The worker terminates and its buffers are released. Count zero upload requests. The WebP, destination and original field retain their prior state. |
+| Try to close after dispatch while the upload reply is held, then confirm creation | The dialog stays open showing “Finishing upload.” Repeated close attempts still yield exactly one upload and one sibling. Verify the WebP hash, saved KTX2 bytes and reported path and size. The picker fills the original live field. The stored tile changes only on normal GM save. The job releases resources and the GM can close after the result. |
+| Repeat confirmed creation with field use cleared, or with the original tile closed while another is open | Both files survive. With field use cleared, the original field keeps its value. With the original tile closed, the other tile stays untouched and the report identifies the unavailable field. In both cases the dialog reports the saved path and size. |
+| Try to close during upload, then return a collision or lose the reply | The dialog stays open until it reports the outcome and releases resources. On collision the existing sibling bytes survive and the GM sees the rejection. For a lost reply, simulate a completed write with no confirmation. The GM sees “creation unconfirmed.” In both cases the original WebP and field retain their values and no automatic retry occurs. |
+| Race close against the worker’s final reply | Exercise both orderings. Close first yields one cancellation and zero uploads. Dispatch first yields one upload and its final report. Each run produces exactly one terminal outcome. |
 
 ## Native Foundry checks on 2026-12-08
 

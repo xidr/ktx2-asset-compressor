@@ -24,7 +24,7 @@ The module currently ships its manifest and language files. The [first conversio
 | What has been traced at a known revision? | [Baseline and evidence](migration-baseline.md) |
 | What changes are proposed, and how will each caller be verified? | [Architecture delivery plan](refactor-plan.md) |
 
-The [field-lifetime decision](../decisions/2026-12-09-conversion-field-lifetime.md) records how standalone pickers and closed tile forms behave.
+The [dialog close decision](../decisions/2026-12-09-closing-a-running-conversion.md) defines cancellation during encoding and completion after upload dispatch. The [field-lifetime decision](../decisions/2026-12-09-conversion-field-lifetime.md) records how standalone pickers and closed tile forms behave.
 
 The [encoder and preference decision](../decisions/2026-12-09-conversion-options.md) defines first-use and restored values. The [sibling creation decision](../decisions/2026-12-09-exclusive-sibling-creation.md) defines the shipping condition.
 

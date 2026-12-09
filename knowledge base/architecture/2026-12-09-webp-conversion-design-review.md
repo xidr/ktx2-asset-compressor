@@ -2,13 +2,13 @@
 title: WebP conversion design review
 created: 2026-12-09
 updated: 2026-12-09
-status: open
+status: closed
 tags: [architecture, review, file-picker, ktx2]
 ---
 
 # WebP conversion design review
 
-Reviewed `task/architecture-webp-conversion` at `1a192629c3a3acc1acb21f3d064f67be0e72644c`. Levels 1–3 follow the same tile from the GM’s picker action to the texture a player sees. All four diagrams rendered. The workflow distinguishes the observed native Foundry 14.371 behavior from the planned module behavior. The review at `4654a41` recorded the four findings below. Findings 1, 2 and 4 are closed. Finding 3 awaits the maintainer’s choice.
+Reviewed `task/architecture-webp-conversion` at `1a192629c3a3acc1acb21f3d064f67be0e72644c`. Levels 1–3 follow the same tile from the GM’s picker action to the texture a player sees. All four diagrams rendered. The workflow distinguishes the observed native Foundry 14.371 behavior from the planned module behavior. The review at `4654a41` recorded the four findings below. All four architecture findings are closed. Storage integration remains blocked pending a verified exclusive writer.
 
 ## High · Exclusive sibling creation blocks storage integration
 
@@ -32,7 +32,7 @@ The dialog owns the job and final report. The workflow covers closing the dialog
 
 **Close when** the architect and maintainer settle whether the dialog can close while busy. Record the visible response to a close attempt during encoding and during upload. If the dialog can disappear, identify who owns completion, worker cleanup, and delivery of the final result. Add an acceptance case for closing during an in-flight upload that checks the file and field outcomes and the message the GM receives.
 
-**Status · Open, awaiting the maintainer.** The recommendation is to cancel on close during encoding and defer close after upload dispatch. The proposal identifies who owns the result and cleanup on either side of dispatch. The busy-close acceptance cases await the decision. [Proposed dialog behavior](component-boundaries.md#open-decision-on-closing-the-conversion-dialog)
+**Status · Closed.** The maintainer approved cancellation during encoding and keeping the dialog open after upload dispatch. The finalized checks cover file, field, cleanup and reporting outcomes, including a close racing the worker reply. [Accepted decision](../decisions/2026-12-09-closing-a-running-conversion.md) · [Acceptance checks](diagrams/03-workflows/convert-one-webp.md#closing-a-running-dialog)
 
 ## Medium · Three architecture index routes end at template tables
 
