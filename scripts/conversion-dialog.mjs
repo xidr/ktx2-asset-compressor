@@ -1,10 +1,12 @@
 import {encodeWebP} from "./encoder.mjs";
 import {finishInPicker} from "./file-picker.mjs";
 import {DEFAULT_OPTIONS, readPreferences, savePreferences} from "./preferences.mjs";
+import {waitForReply} from "./wait-for-reply.mjs";
 
 const prefix = "ktx2-asset-compressor.dialog.";
 const label = key => game.i18n.localize(prefix + key);
 const format = (key, data) => game.i18n.format(prefix + key, data);
+const UPLOAD_IDLE_MS = 120_000;
 
 async function readWebP(path, signal, progress) {
   const response = await fetch(path, {signal});
@@ -170,7 +172,12 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     const size = bytes.byteLength;
     let reply;
     try {
-      reply = await this.#create(this.#destination, bytes, (n, total) => this.#progress("uploading", n, total));
+      let transferred = 0;
+      reply = await waitForReply(UPLOAD_IDLE_MS, isPending => this.#create(this.#destination, bytes, (loaded, total) => {
+        if (!Number.isFinite(loaded) || loaded < transferred || !isPending(loaded > transferred)) return;
+        transferred = loaded;
+        this.#progress("uploading", loaded, total);
+      }));
     } catch (error) {
       return [label("unconfirmed"), error?.message || String(error)].join(" ");
     }

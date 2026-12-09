@@ -25,6 +25,7 @@
       "failed": "{stage} failed. {reason}",
       "rejected": "Upload rejected.",
       "unconfirmed": "Creation unconfirmed.",
+      "replyTimeout": "Timed out waiting for a response.",
       "saved": "Saved {path} ({size} bytes).",
       "listingUnavailable": "The original listing is unavailable.",
       "listingFailed": "Could not refresh the listing. {reason}",

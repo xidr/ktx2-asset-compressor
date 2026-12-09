@@ -84,6 +84,11 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
           if (kind === "denied") return resolve({status: "rejected", reason: "Permission denied"});
           if (files.has(destination.path)) return resolve({status: "rejected", reason: "File exists"});
           files.set(destination.path, bytes);
+          if (kind === "silent") {
+            window.confirmLate = () => resolve({status: "created", path: destination.path});
+            window.rejectLate = () => reject(Error("Connection lost"));
+            return;
+          }
           if (kind === "lost") return reject(Error("Connection lost"));
           if (kind === "mismatch") return resolve({status: "created", path: "other/" + destination.filename});
           if (kind === "missing") return resolve();
@@ -267,6 +272,61 @@ for (const kind of ["denied", "collision", "lost", "missing", "mismatch"]) {
     assert.equal(await page.locator("dialog").count(), 0);
   });
 }
+
+for (const lateReply of ["confirmLate", "rejectLate"]) {
+  test(`silent upload acknowledgement expires and ignores ${lateReply}`, async t => {
+    const {page, input} = await jobFixture(t);
+    await page.clock.install();
+    await startDelayedUpload(page);
+    await page.evaluate(() => uploadProgress(0, 3));
+    assert.equal(await page.locator("progress").getAttribute("value"), "0");
+    await page.evaluate(() => dialog.close());
+    await page.clock.fastForward(90_000);
+    await page.evaluate(() => uploadProgress(2, 3));
+    await page.clock.fastForward(90_000);
+    assert.equal(await status(page).textContent(), "Finishing upload");
+    // The writer creates the sibling, then sends no acknowledgement. Repeated byte counts are idle.
+    await page.evaluate(() => { answer("silent"); uploadProgress(2, 3); });
+    await page.clock.fastForward(35_000);
+    const message = "Creation unconfirmed. Timed out waiting for a response.";
+    assert.equal(await status(page).textContent(), message);
+    await page.evaluate(late => { uploadProgress(3, 3); window[late](); }, lateReply);
+    assert.equal(await status(page).textContent(), message);
+    assert.ok(await page.locator("progress").isHidden());
+    await page.evaluate(() => dialog.close());
+    assert.equal(await page.locator("dialog").count(), 0);
+    assert.deepEqual(await page.evaluate(([s, p]) => [files.get(s), files.get(p), uploads.length,
+      browses, selections, fieldA.value, fieldB.value, persisted], [source, output]),
+      [input, [11, 22, 33], 1, [], [], source, "other.webp", source]);
+  });
+}
+
+test("silent listing acknowledgement preserves confirmed creation and ignores its late result", async t => {
+  const {page} = await jobFixture(t, {locale: "ru"});
+  await page.clock.install();
+  await startDelayedUpload(page);
+  await page.evaluate(() => {
+    window.listingGate = new Promise(resolve => { window.releaseListing = resolve; });
+    answer("created");
+  });
+  await page.waitForFunction(() => browses.length === 1);
+  await page.evaluate(() => dialog.close());
+  await page.clock.fastForward(16_000);
+  const message = `Сохранён файл ${output} (3 байт). Не удалось обновить список файлов. Время ожидания ответа истекло.`;
+  assert.equal(await status(page).textContent(), message);
+  assert.ok(await page.locator("progress").isHidden());
+  await page.evaluate(() => dialog.close());
+  assert.equal(await page.locator("dialog").count(), 0);
+  // Return to the same folder with newer listing data before the original callback arrives.
+  await page.evaluate(folder => {
+    picker.target = "tokens";
+    picker.target = folder;
+    picker.result = {target: folder, files: ["newer.webp"]};
+    releaseListing();
+  }, directory);
+  assert.deepEqual(await page.evaluate(() => [picker.result.files, renders, browses.length, uploads.length,
+    selections, fieldA.value, fieldB.value, persisted]), [["newer.webp"], 0, 1, 1, [output], output, "other.webp", source]);
+});
 
 for (const failure of ["read", "malformed", "animated", "encoder"]) {
   test(`${failure} failure reports the stage with zero uploads`, async t => {
