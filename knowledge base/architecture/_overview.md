@@ -8,7 +8,7 @@ tags: [architecture, template]
 
 # Architecture
 
-The module currently ships its manifest and language files. The [first conversion workflow](diagrams/03-workflows/convert-one-webp.md) follows the agreed [conversion owners](component-boundaries.md) through creation and optional field selection of a sibling texture. The [ownership decision](../decisions/2026-12-09-conversion-and-field-ownership.md) records the dialog and picker responsibilities. The [Level 4 contracts](diagrams/04-component-implementation/conversion-contracts.md) define the proposed inputs, outcomes, and builder checks.
+The module currently ships its manifest and language files. The [first conversion workflow](diagrams/03-workflows/convert-one-webp.md) follows the agreed [conversion owners](component-boundaries.md) through creation and optional field selection of a sibling texture. The [ownership decision](../decisions/2026-12-09-conversion-and-field-ownership.md) records the dialog and picker responsibilities. The [Level 4 contracts](diagrams/04-component-implementation/conversion-contracts.md) define the accepted inputs, outcomes, and builder checks.
 
 ## Task index
 
@@ -25,6 +25,8 @@ The module currently ships its manifest and language files. The [first conversio
 
 The [field-lifetime decision](../decisions/2026-12-09-conversion-field-lifetime.md) records how standalone pickers and closed tile forms behave.
 
+The [encoder and preference decision](../decisions/2026-12-09-conversion-options.md) defines first-use and restored values. The [sibling creation decision](../decisions/2026-12-09-exclusive-sibling-creation.md) defines the shipping condition.
+
 ## Diagrams
 
 Follow a workflow to the component that delivers its contract. Level 4 shows how that component’s code produces the observable result. Add a page to the corresponding folder and link it from the level index and its parent. [Level 1 · System or module](diagrams/01-system/_overview.md) · [Level 2 · Subsystems](diagrams/02-subsystems/_overview.md) · [Level 3 · Workflows](diagrams/03-workflows/_overview.md) · [Level 4 · Component implementation](diagrams/04-component-implementation/_overview.md)
@@ -35,7 +37,7 @@ Follow a workflow to the component that delivers its contract. Level 4 shows how
 
 ## Verified starting points
 
-Native evidence and proposed module checks have different scopes.
+Native Foundry observations are recorded below. The module acceptance checks await implementation.
 
 | Task or behavior | Status and revision | Entry points and owner | Evidence and gaps |
 |---|---|---|---|

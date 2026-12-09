@@ -62,7 +62,7 @@ Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture chan
 | The GM changes an option and closes the dialog before pressing **Convert** | Remember the edit. The file, field and tile retain their prior state. **Restore defaults** also takes effect immediately. |
 | The conversion is running | Show reading, encoding and upload stages. Use measured progress when available and an indeterminate bar otherwise. A second press in this dialog cannot start another job. Browsing elsewhere cannot change the captured source or destination. |
 | Reading fails, the worker detects animation, or encoding fails | Stop before upload and show the stage and reason. Preserve the WebP, any existing KTX2 and the field. |
-| The sibling exists or two GMs target the same unused name | Preserve the existing or winning file. A rejected request reports a collision and never selects the other request’s file. A verified storage-side create-if-absent mechanism remains open. |
+| The sibling exists or two GMs target the same unused name | Preserve the existing or winning file. A rejected request reports a collision and never selects the other request’s file. Shipping requires a verified storage-side create-if-absent operation. The compatible mechanism remains open. |
 | Upload succeeds with field use cleared | Refresh the relevant listing and report the saved path and actual size. The tile field retains its previous value. |
 | The picker was opened without an identifiable field | Disable the field option, explain that the picker has no target field, retain its remembered value and allow file creation. |
 | The original field closes during conversion, or selection or listing refresh fails after upload | Keep the successful file result and report the specific follow-up issue. Show the saved path and size. Do not retry the upload or redirect the selection to another form. |
@@ -77,6 +77,7 @@ The module acceptance checks below await implementation. The native Foundry chec
 
 | Scenario | Expected result |
 |---|---|
+| GM opens the dialog, changes options, then restores defaults | Initially and after restore, ETC1S is selected, mipmaps and field use are checked, and UASTC is available. Edits persist after closing before Convert and apply only to that GM in that world. |
 | GM converts a transparent static WebP | The refreshed picker lists both files. The reported path and byte count match the saved KTX2. Existing tiles still reference their original images. |
 | GM converts with the field option checked, saves the tile, then a player reopens the scene | The tile stores the saved KTX2 path. Both clients see the expected dimensions, orientation and transparency. The player can use the scene and has no conversion action. |
 | GM converts with the field option cleared | The KTX2 is available in User Data and the tile field retains its previous value. |

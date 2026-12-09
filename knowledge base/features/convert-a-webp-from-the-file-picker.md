@@ -18,8 +18,8 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 | Action | Expected result |
 |---|---|
 | Browse an eligible WebP as a GM | Each WebP row has a **Convert to KTX2** button in the native picker views. Follow Dynamic Token Mask’s row controls so clicking the button opens the dialog for that exact file and ordinary selection and dragging still work. Players can use converted assets and have no conversion action. |
-| Open the dialog | Show the source and output paths. **Use it in the current field** is checked on first use. Conversion always retains the original WebP. The maintainer dropped the proposed source-replacement checkbox after checking Foundry’s file operations. |
-| Change options, close the dialog and reopen it | Foundry remembers each change, including the field checkbox, even when the GM closes the dialog before converting. **Restore defaults** displays and saves the original values. |
+| Open the dialog | Show the source and output paths. The initial preset is **Smaller file** (ETC1S), with **Higher detail** (UASTC) available. **Mipmaps** and **Use it in the current field** start checked. Conversion always retains the original WebP. The maintainer dropped the proposed source-replacement checkbox after checking Foundry’s file operations. |
+| Change options, close the dialog and reopen it | Foundry remembers each change for this GM in this world, including the field checkbox, even when the GM closes the dialog before converting. **Restore defaults** displays and saves the original values. |
 | Press **Convert** | Start encoding only on this action. Show the current stage and a progress bar through reading, encoding and upload. Use an indeterminate bar when a stage cannot report measurable progress. Keep the picker responsive and prevent duplicate submissions from the dialog. |
 | Save the sibling KTX2 | Refresh the listing and report the saved path and actual output size. Preserve dimensions, orientation and transparency. A larger output than the WebP is a valid result. |
 | Convert from a bound texture field | With the checkbox selected, fill that field with the saved KTX2 path. With it cleared, retain the previous value. The GM saves the parent form through its usual action. Other references keep their existing paths. |
@@ -27,11 +27,9 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 | Close the originating field during conversion | Finish the upload. If field use was requested, report the saved path, size and unavailable field. Leave other forms alone. |
 | Handle failure | Identify the failing stage and reason, including unsupported animation, unreadable input, encoding failure, denied upload or filename collision. Protect existing assets, including under concurrent requests. If upload succeeded and field selection failed, report the saved path and the field error. |
 
-## Open design questions
+## Shipping condition
 
-- Compression presets (*Smaller file* using ETC1S and *Higher detail* using UASTC), a mipmap option and their defaults are proposals.
-- The preference scope is open. Per-GM settings in the current world are proposed.
-- Establish how to protect an existing destination when two requests target the same name. One live trial rejected a collision. The installed local upload separates the existence check and write. [Storage assessment](../architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
+Ship conversion only after verifying a supported storage-side create-if-absent operation for the exact sibling name under normal GM permissions and module-only installation. The compatible operation remains the planner’s open question. The native 14.371 local upload separates the existence check and write. One concurrent trial rejected a collision. [Storage assessment](../architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
 
 ## Implementation and evidence
 

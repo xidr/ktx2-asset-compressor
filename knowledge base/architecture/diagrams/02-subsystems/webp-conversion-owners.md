@@ -24,4 +24,4 @@ flowchart TD
     Picker -->|Field and listing outcomes| Job
 ```
 
-See the [component responsibilities and open choices](../../component-boundaries.md) for the installed picker precedent and native Foundry integration points. Exercise the components together through the [tile conversion workflow](../03-workflows/convert-one-webp.md). Module checks await implementation.
+See the [component responsibilities and accepted options](../../component-boundaries.md) for the installed picker precedent and native Foundry integration points. Exercise the components together through the [tile conversion workflow](../03-workflows/convert-one-webp.md). Module checks await implementation.

@@ -14,7 +14,7 @@ Start here for the compressor’s design, module-specific records and acceptance
 
 | What do you need? | Where to start |
 |---|---|
-| Find the agreed conversion requirements and open choices | [Convert a WebP from the File Picker](features/convert-a-webp-from-the-file-picker.md) |
+| Find the agreed conversion requirements and shipping condition | [Convert a WebP from the File Picker](features/convert-a-webp-from-the-file-picker.md) |
 | Follow the first planned conversion | [Convert one WebP to KTX2](architecture/diagrams/03-workflows/convert-one-webp.md) |
 | Find the rules that apply to a change | [Project principles and adoption status](principles/_overview.md) |
 | Check for a recurring Foundry trap | [Shared Foundry gotchas](gotchas.md) |
