@@ -32,10 +32,10 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 - [x] Fail the listing refresh with a valid field, then fail field selection after a successful refresh. In each case complete the independent follow-up, report the saved path and actual byte count with the specific issue, and verify one upload.
 - [x] Simulate a denied write, a collision and a completed write with a lost or ambiguous reply. Report a confirmed rejection with its available reason. Report **creation unconfirmed** for an ambiguous result, even if the filename subsequently appears. Preserve the field in every case and verify zero automatic retries. [Batch 4 evidence](#batch-4-evidence)
 
-### 5. Storage investigation and conditional integration
+### 5. Storage investigation and conditional integration · integration blocked
 
-- [ ] Trace a supported operation to storage-side creation of the exact sibling only if absent, under normal GM permissions with module-only installation. Record the supported backend, authority and guarantee. The investigation may proceed independently.
-- [ ] Verify occupied and concurrently requested names using distinct payloads and downloaded bytes. Atomicity remains unverified after the earlier collision trial.
+- [x] Investigate whether a module running with normal GM permissions can create the exact sibling atomically in local User Data on Foundry 14.371. No qualifying operation was found. [Batch 5 evidence](#batch-5-evidence)
+- [ ] **Blocked until a qualifying operation is identified.** Verify that an occupied sibling retains its bytes and that concurrent distinct payloads produce exactly one confirmed creation and a download matching the winner.
 - [ ] **Blocked on the verified writer.** Integrate the operation and repeat file and field checks, including source hash, mixed-case extension, encoded spaces and a valid output larger than the WebP. Compare the preview, returned path, refreshed listing and downloaded sibling bytes. Repeat the pre- and post-dispatch file and field checks before the pilot.
 
 ### 6. Live Foundry VTT checks
@@ -82,3 +82,9 @@ The maintainer approved both fixes and a fresh review. Bound the wait for upload
 All three new regressions failed at `44aa17c`. At `a48a546`, all 51 Chromium tests passed. Upload confirmation now expires two minutes after dispatch or the last increase in transferred bytes. The native listing reply has a separate 15-second deadline. In the offline Foundry dialog check, an unanswered upload yielded one request, zero field changes and **Creation unconfirmed**. An unanswered refresh yielded the confirmed 405-byte result, one original-field change and a refresh warning. Delivering each late acknowledgement left its terminal result intact.
 
 A fresh reviewer reported no findings for `44aa17c..a48a546`. Six Chromium checks passed on independent rerun, including both close orderings, both late upload outcomes, the silent refresh and the production storage gate. A separate timer check verified deadline extension on progress and cleanup on success, expiry and synchronous failure.
+
+## Batch 5 evidence
+
+The 14.371 investigation traced the public picker API through GM upload authorization and the local User Data backend. KTX2 uploads reject a name already occupied when checked. The subsequent file move has no condition requiring that name to remain absent. The other supported entry points examined provide no independent way to create the requested sibling exclusively. [Storage evidence and shipping condition](knowledge%20base/architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
+
+The December 8 GM checks preserved an existing sibling and produced one matching winner in a concurrent trial. Batch 5 used those recorded observations and ran an offline Chromium check confirming that neither the Convert button nor form submission can dispatch a production upload. Storage integration and the live GM/player pilot remain blocked. [Native observations](knowledge%20base/architecture/diagrams/03-workflows/convert-one-webp.md#native-foundry-checks-on-2026-12-08)
