@@ -14,6 +14,7 @@ The module currently ships its manifest and language files. The [first conversio
 
 | Reader's question | Start here |
 |---|---|
+| Which findings remain from the WebP conversion design review? | [WebP conversion design review](2026-12-09-webp-conversion-design-review.md) |
 | What is this package and where does it meet Foundry or another package? | [Current system or module map](current-system-map.md) |
 | Which component owns a behavior, and who calls it? | [Component boundaries](component-boundaries.md) |
 | How does Foundry invoke this package? What does a host system supply? | [Foundry integration](foundry-integration.md) |
