@@ -34,4 +34,4 @@ Ship conversion only after verifying a supported storage-side create-if-absent o
 
 ## Implementation and evidence
 
-The module is a scaffold. The [conversion workflow and live evidence](../architecture/diagrams/03-workflows/convert-one-webp.md) record native Foundry behavior on 14.371. The module controls, bundled encoder and automatic field selection await implementation and verification.
+The task branch implements the GM picker row, conversion options, per-GM world preferences and a browser worker. The [encoder qualification](../architecture/architecture-delivery-plan.md#bundled-encoder-qualification) covers both presets with mipmaps on and off. Connecting the dialog to the worker, storage integration and automatic field selection remain pending. The [conversion workflow and live evidence](../architecture/diagrams/03-workflows/convert-one-webp.md) record the earlier native Foundry 14.371 checks.

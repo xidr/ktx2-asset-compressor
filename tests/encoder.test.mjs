@@ -1,0 +1,261 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {createRequire} from "node:module";
+import {after, before, test} from "node:test";
+import {chromium} from "playwright";
+
+const root = new URL("../", import.meta.url);
+const bundle = "vendor/basis-universal/";
+const prefix = "/foundry/modules/ktx2-asset-compressor/";
+const origin = "http://encoder.test";
+let browser;
+let basis;
+
+before(async () => {
+  const factory = createRequire(import.meta.url)("../" + bundle + "basis_encoder.js");
+  basis = await factory({wasmBinary: await readFile(new URL(bundle + "basis_encoder.wasm", root))});
+  basis.initializeBasis();
+  browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH});
+});
+after(async () => { await browser?.close(); });
+
+async function fixture(t, {brokenWasm = false} = {}) {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const files = [];
+  await page.context().route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/") return route.fulfill({contentType: "text/html", body: "<title>Encoder fixture</title>"});
+    assert.ok(url.pathname.startsWith(prefix), url.href);
+    const path = url.pathname.slice(prefix.length);
+    files.push(path);
+    const wasm = path.endsWith(".wasm");
+    const body = wasm && brokenWasm ? Buffer.from("invalid wasm") : await readFile(new URL(path, root));
+    return route.fulfill({contentType: wasm ? "application/wasm" : "text/javascript", body});
+  });
+  await page.goto(origin);
+  await page.evaluate(async prefix => {
+    const {encodeWebP} = await import(prefix + "scripts/encoder.mjs");
+    window.runEncoder = encodeWebP;
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 32;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, 32, 16);
+    ctx.fillStyle = "rgba(0,255,0,0.5)";
+    ctx.fillRect(32, 0, 32, 16);
+    ctx.fillStyle = "blue";
+    ctx.fillRect(0, 16, 32, 16);
+    const webp = await new Promise(resolve => canvas.toBlob(resolve, "image/webp", 1));
+    window.sourceWebP = await webp.arrayBuffer();
+  }, prefix);
+  return {page, files};
+}
+
+function inspectKtx2(bytes) {
+  const file = new basis.KTX2File(bytes);
+  try {
+    assert.ok(file.isValid());
+    assert.ok(file.startTranscoding());
+    const levels = [];
+    for (let level = 0; level < file.getLevels(); level++) {
+      const {origWidth, origHeight} = file.getImageLevelInfo(level, 0, 0);
+      levels.push([origWidth, origHeight]);
+    }
+    const format = basis.transcoder_texture_format.cTFRGBA32.value;
+    const rgba = new Uint8Array(file.getImageTranscodedSizeInBytes(0, 0, 0, format));
+    assert.ok(file.transcodeImage(rgba, 0, 0, 0, format, 0, -1, -1));
+    const pixels = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].map(([x, y]) => {
+      const offset = (Math.floor(y * file.getHeight()) * file.getWidth() + Math.floor(x * file.getWidth())) * 4;
+      return Array.from(rgba.subarray(offset, offset + 4));
+    });
+    let orientation = "rd"; // KTX2 default for 2D textures without the key.
+    const size = file.getKeyValueSize("KTXorientation");
+    if (size) {
+      const value = new Uint8Array(size);
+      assert.ok(file.getKeyValue("KTXorientation", value));
+      orientation = new TextDecoder().decode(value).replace(/\0$/, "");
+    }
+    return {levels, pixels, orientation, etc1s: !!file.isETC1S(), uastc: !!file.isUASTC(), srgb: !!file.isSRGB(), alpha: !!file.getHasAlpha()};
+  } finally {
+    file.close();
+    file.delete();
+  }
+}
+
+for (const preset of ["etc1s", "uastc"]) {
+  for (const mipmaps of [false, true]) {
+    test(`worker encodes ${preset} with mipmaps ${mipmaps ? "on" : "off"}`, {timeout: 30000}, async t => {
+      const {page, files} = await fixture(t);
+      const encoded = await page.evaluate(async options => {
+        const input = sourceWebP.slice(0);
+        const bytes = await runEncoder(input, options);
+        return {bytes: Array.from(new Uint8Array(bytes)), detached: input.byteLength === 0, mainFactory: typeof window.BASIS};
+      }, {preset, mipmaps});
+      assert.ok(encoded.detached);
+      assert.equal(encoded.mainFactory, "undefined");
+      assert.ok(files.includes(bundle + "basis_encoder.wasm"));
+      const output = inspectKtx2(Uint8Array.from(encoded.bytes));
+      assert.equal(output.etc1s, preset === "etc1s");
+      assert.equal(output.uastc, preset === "uastc");
+      assert.ok(output.srgb && output.alpha);
+      assert.equal(output.orientation, "rd");
+      assert.deepEqual(output.levels, mipmaps ? [[64,32],[32,16],[16,8],[8,4],[4,2],[2,1],[1,1]] : [[64,32]]);
+      const expected = [[255,0,0,255],[0,255,0,128],[0,0,255,255],[0,0,0,0]];
+      for (const [i, pixel] of output.pixels.entries()) {
+        for (const channel of [0,1,2,3]) {
+          if (i === 3 && channel !== 3) continue; // RGB beneath full transparency is unspecified.
+          assert.ok(Math.abs(pixel[channel] - expected[i][channel]) <= 16, `sample ${i}: ${pixel}`);
+        }
+      }
+    });
+  }
+}
+
+function chunk(tag, data) {
+  const header = Buffer.alloc(8);
+  header.write(tag);
+  header.writeUInt32LE(data.length, 4);
+  return Buffer.concat([header, data, Buffer.alloc(data.length % 2)]);
+}
+
+function webp(...chunks) {
+  return chunk("RIFF", Buffer.concat([Buffer.from("WEBP"), ...chunks]));
+}
+
+test("worker rejects animation and malformed WebP and reports decode failures", async t => {
+  const {page, files} = await fixture(t);
+  const extended = Buffer.alloc(10);
+  extended[0] = 2;
+  const still = Buffer.from(await page.evaluate(() => Array.from(new Uint8Array(sourceWebP))));
+  assert.equal(still.toString("ascii", 12, 16), "VP8X");
+  const payloads = [];
+  for (let offset = 30; offset < still.length;) {
+    const length = still.readUInt32LE(offset + 4);
+    const end = offset + 8 + length + length % 2;
+    if (["ALPH", "VP8 ", "VP8L"].includes(still.toString("ascii", offset, offset + 4))) {
+      payloads.push(still.subarray(offset, end));
+    }
+    offset = end;
+  }
+  const frame = Buffer.alloc(16);
+  frame.writeUIntLE(63, 6, 3);
+  frame.writeUIntLE(31, 9, 3);
+  frame.writeUIntLE(100, 12, 3);
+  const extendedAnimation = Buffer.from(still.subarray(20, 30));
+  extendedAnimation[0] = 18;
+  const frameChunk = chunk("ANMF", Buffer.concat([frame, ...payloads]));
+  const animation = webp(chunk("VP8X", extendedAnimation), chunk("ANIM", Buffer.alloc(6)), frameChunk, frameChunk);
+  assert.deepEqual(await page.evaluate(async data => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(data)], {type: "image/webp"}));
+    const dimensions = [bitmap.width, bitmap.height];
+    bitmap.close();
+    return dimensions;
+  }, Array.from(animation)), [64, 32]);
+
+  // The incomplete image payloads would fail decoding if header validation were skipped.
+  const largeCanvas = Buffer.alloc(10);
+  largeCanvas.writeUIntLE(4095, 4, 3);
+  largeCanvas.writeUIntLE(4095, 7, 3);
+  const largeLossless = Buffer.from([0x2f, 0, 0, 0, 0]);
+  largeLossless.writeUInt32LE(4095 + 4095 * 16384, 1);
+  const largeLossy = Buffer.from([0, 0, 0, 0x9d, 1, 0x2a, 0, 16, 0, 16]);
+  const cases = [
+    [animation, "validate", /animated/i],
+    [webp(chunk("VP8X", largeCanvas)), "validate", /12,582,912 pixels/],
+    [webp(chunk("VP8L", largeLossless)), "validate", /12,582,912 pixels/],
+    [webp(chunk("VP8 ", largeLossy)), "validate", /12,582,912 pixels/],
+    [webp(chunk("VP8X", extended)), "validate", /animated/i],
+    [webp(chunk("ANIM", Buffer.alloc(6))), "validate", /animated/i],
+    [webp(chunk("ANMF", Buffer.alloc(16))), "validate", /animated/i],
+    [Buffer.from("not a WebP"), "validate", /RIFF/],
+    [webp(Buffer.from("VP8L\x06\0\0\0xx", "binary")), "validate", /chunk length/],
+    [webp(chunk("VP8X", Buffer.alloc(10)), chunk("VP8L", Buffer.from([0x2f, 1, 0, 0, 0]))), "validate", /dimensions/],
+    [webp(chunk("VP8L", Buffer.from([0x2f, 0, 0, 0, 0]))), "decode", /./]
+  ];
+  for (const [source, stage, message] of cases) {
+    const result = await page.evaluate(async data => {
+      try { await runEncoder(Uint8Array.from(data).buffer, {preset: "etc1s", mipmaps: true}); }
+      catch (error) { return {stage: error.stage, message: error.message}; }
+    }, Array.from(source));
+    assert.equal(result?.stage, stage);
+    assert.match(result.message, message);
+  }
+  assert.ok(!files.includes(bundle + "basis_encoder.js"));
+});
+
+test("worker reports an encoder initialization failure", {timeout: 30000}, async t => {
+  const {page} = await fixture(t, {brokenWasm: true});
+  const result = await page.evaluate(async () => {
+    try { await runEncoder(sourceWebP, {preset: "uastc", mipmaps: false}); }
+    catch (error) { return {stage: error.stage, message: error.message}; }
+  });
+  assert.equal(result?.stage, "encode");
+  assert.match(result.message, /./);
+});
+
+test("worker matches the browser display orientation for WebP with EXIF", async t => {
+  const {page} = await fixture(t);
+  const still = Buffer.from(await page.evaluate(() => Array.from(new Uint8Array(sourceWebP))));
+  assert.equal(still.toString("ascii", 12, 16), "VP8X");
+  still[20] |= 8;
+  // Little-endian TIFF, IFD0 containing only the orientation value 6 (90 degrees clockwise).
+  const exif = Buffer.from("49492a0008000000010012010300010000000600000000000000", "hex");
+  const rotated = webp(still.subarray(12), chunk("EXIF", Buffer.concat([Buffer.from("457869660000", "hex"), exif])));
+  const native = await page.evaluate(async data => {
+    const url = URL.createObjectURL(new Blob([Uint8Array.from(data)], {type: "image/webp"}));
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      const samples = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].map(([x, y]) =>
+        Array.from(ctx.getImageData(x * canvas.width, y * canvas.height, 1, 1).data));
+      return {dimensions: [canvas.width, canvas.height], samples};
+    } finally { URL.revokeObjectURL(url); }
+  }, Array.from(rotated));
+  const bytes = await page.evaluate(async data => {
+    const encoded = await runEncoder(Uint8Array.from(data).buffer, {preset: "uastc", mipmaps: false});
+    return Array.from(new Uint8Array(encoded));
+  }, Array.from(rotated));
+  const output = inspectKtx2(Uint8Array.from(bytes));
+  assert.deepEqual(output.levels, [native.dimensions]);
+  assert.equal(output.orientation, "rd");
+  for (const [i, pixel] of output.pixels.entries()) {
+    for (const channel of [0, 1, 2, 3]) {
+      if (native.samples[i][3] || channel === 3) assert.ok(Math.abs(pixel[channel] - native.samples[i][channel]) <= 16);
+    }
+  }
+});
+
+test("aborting the worker rejects the in-flight encode", async t => {
+  const {page, files} = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const controller = new AbortController();
+    const job = runEncoder(sourceWebP, {preset: "etc1s", mipmaps: true}, controller.signal);
+    controller.abort();
+    try { await job; }
+    catch (error) { return error.name; }
+  });
+  assert.equal(result, "AbortError");
+  assert.ok(!files.includes(bundle + "basis_encoder.js"));
+});
+
+test("a one-pixel source can produce a KTX2 larger than its raw pixels", async t => {
+  const {page} = await fixture(t);
+  const bytes = await page.evaluate(async () => {
+    const canvas = new OffscreenCanvas(1, 1);
+    canvas.getContext("2d").fillRect(0, 0, 1, 1);
+    const webp = await canvas.convertToBlob({type: "image/webp"});
+    const encoded = await runEncoder(await webp.arrayBuffer(), {preset: "etc1s", mipmaps: true});
+    return Array.from(new Uint8Array(encoded));
+  });
+  assert.ok(bytes.length > 4);
+  assert.deepEqual(inspectKtx2(Uint8Array.from(bytes)).levels, [[1, 1]]);
+});

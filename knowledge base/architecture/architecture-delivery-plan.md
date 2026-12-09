@@ -8,7 +8,7 @@ tags: [architecture, conversion]
 
 # Architecture delivery plan
 
-The first caller is an existing tile’s native texture picker on Foundry 14.371. The module currently ships a manifest and two language catalogs. The [tile workflow](diagrams/03-workflows/convert-one-webp.md) is agreed. The [builder contracts](diagrams/04-component-implementation/conversion-contracts.md) are accepted. The dependency order below is for roadmap planning.
+The first caller is an existing tile’s native texture picker on Foundry 14.371. The installed scaffold at `ca76430` contains a manifest and two language catalogs. The [feature record](../features/convert-a-webp-from-the-file-picker.md#implementation-and-evidence) tracks implementation on the task branch. The [tile workflow](diagrams/03-workflows/convert-one-webp.md) and [builder contracts](diagrams/04-component-implementation/conversion-contracts.md) define the remaining delivery checks.
 
 | Order | Work and dependencies | Evidence the planner needs |
 |---|---|---|
@@ -27,10 +27,15 @@ On 14.371 the ordinary local writer checks existence before moving the upload. T
 
 **Maintainer choice if the constraints conflict.** The maintainer retained the requirements and the integration block. Investigate a supported Foundry operation or future build. To preserve automatic exact-name creation on this build, the maintainer could permit an additional host-side integration that performs exclusive publication and enforces the GM’s permissions. This would require host setup and separate verification. To preserve module-only installation and deliver conversion sooner, the maintainer could choose browser download and manual asset placement, giving up automatic sibling creation and field selection for that version. A generated filename reduces collision likelihood but still requires exclusive creation to guarantee preservation. The maintainer decides any scope change with the architect before the planner receives a revised contract.
 
+## Bundled encoder qualification
+
+The task branch pins the single-threaded WASM32 encoder from Basis Universal `v2_50` at `9bebe16726b3a61c8c213eeee3b7cffb462ef34e`. Its ETC1S and UASTC presets accept up to 12,582,912 source pixels. The [bundled encoder record](../../vendor/basis-universal/README.md) lists the upstream source, file hashes and notices.
+
+The browser worker encoded a 64 × 32 WebP with opaque, semitransparent and transparent regions. All four combinations of preset and mipmap setting opened in the installed Foundry 14.371 KTX2 transcoder in an offline check. Each produced one level with mipmaps off and seven with mipmaps on. RGBA samples retained the expected orientation and alpha values, and all four outputs transcoded to BC7. The live GM/player pilot remains in the [tile workflow](diagrams/03-workflows/convert-one-webp.md#acceptance-checks).
+
 ## Open questions for the roadmap planner
 
 1. What evidence can the storage investigation supply for a supported exclusive write? Keep integration blocked until the architect and maintainer resolve the constraint or the required operation is verified. [Blocked work and alternatives](#storage-integration-is-blocked)
-2. Which Basis Universal WebAssembly build will be pinned and bundled with its notices? Verify both presets and both mipmap settings through the module worker.
-3. Which world, host system and server URL will the operator designate for the isolated GM and player acceptance checks on 14.371?
+2. Which world, host system and server URL will the operator designate for the isolated GM and player acceptance checks on 14.371?
 
 [Accepted ownership](component-boundaries.md) · [Architecture index](_overview.md)
