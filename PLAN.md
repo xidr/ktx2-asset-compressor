@@ -68,3 +68,13 @@ All 25 Chromium tests passed at `873e29a`. The encoder tests covered both preset
 In an offline check, the installed Foundry 14.371 transcoder read all four worker outputs from the 64 × 32 fixture. Both presets produced one level with mipmaps off and seven with them on. The decoded samples retained orientation and transparency. The live GM/player pilot remains pending in batch 6. [Encoder qualification](knowledge%20base/architecture/architecture-delivery-plan.md#bundled-encoder-qualification)
 
 A fresh reviewer reported no findings for `3bb6a73..873e29a`. All nine encoder tests passed on independent rerun. The reviewer also encoded a 19 × 5 lossless WebP with partial transparency using both presets and verified five mip levels for each output.
+
+## Batch 4 evidence
+
+All 48 Chromium tests passed at `75ba8fe`, including 23 dialog job checks. With a simulated writer, the row read the original encoded URL, the real worker returned KTX2 bytes and the dialog reported the exact sibling and uploaded byte count. The original form persisted the new path only on its own submit. The packaged dialog disables **Convert** and explains the storage requirement.
+
+Closing during encoding produced one cancellation notice and zero uploads even when the worker replied late. When upload won the race, the dialog stayed open through picker follow-up and the final report. The tests covered a closed tile with another tile open, cleared field use, standalone and direct-field pickers, independent listing and field failures, rejection, collision, and missing, lost or mismatched replies. Every ambiguous result preserved the field and issued zero retries. The [feature record](knowledge%20base/features/convert-a-webp-from-the-file-picker.md#implementation-and-evidence) records the separate offline check with the installed Foundry dialog class.
+
+Independent review found two waits that could keep the dialog open indefinitely. The existing lost-reply fixture rejected its promise. When the writer stayed silent after creating the file, the dialog still showed **Finishing upload** after 24 simulated hours. When the writer confirmed but the native listing callback stayed silent, the dialog also hung and the original field never received the confirmed path.
+
+The maintainer approved both fixes and a fresh review. Bound the wait for upload confirmation, report **creation unconfirmed** on expiry, and ignore late replies without retrying. Bound the listing refresh separately, keep a confirmed path and size, complete the independent original-field check, and prevent a late listing from changing the picker. Add regressions through the dialog for both silent operations.
