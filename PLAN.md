@@ -1,6 +1,6 @@
 # Picker conversion conformance on Foundry 14.371
 
-The approved plan uses fresh CLI builders and independent read-only CLI reviewers. Checkout `.worktree/picker-conformance/` on `task/picker-conformance` branches from `92ff3a0` on `task/architecture-webp-conversion`. This architecture revision has the same runtime and tests as audited baseline `b05e061`. The user authorized execution of Batch 1.
+The approved plan uses fresh CLI builders and independent read-only CLI reviewers. Checkout `.worktree/picker-conformance/` on `task/picker-conformance` branches from `92ff3a0` on `task/architecture-webp-conversion`. This architecture revision has the same runtime and tests as audited baseline `b05e061`. The user authorized execution through Batch 2.
 
 ## Contracts and constraints
 
@@ -16,4 +16,8 @@ The native row opens a dialog with the captured picker, source, directory and op
 
 ## Verification and delivery
 
-For each batch first run the permanent regression against the audited runtime, then against the fix. Keep the failing assertions. Run targeted controls and full `npm test` with the Foundry 14.371 installation and headless Chromium. Record the tested commit, commands, observed outcomes and any pending evidence. Distinguish fixture results from the earlier live GM/player pilot. Planner commits the builder's tested changes and passes the commit to an independent CLI reviewer. Report Batch 1 to the user before further implementation. At finish update owning knowledge records and remove this task plan before delivery.
+For each batch first run the permanent regression against the audited runtime, then against the fix. Keep the failing assertions. Run targeted controls and full `npm test` with the Foundry 14.371 installation and headless Chromium. Record the tested commit, commands, observed outcomes and any pending evidence. Distinguish fixture results from the earlier live GM/player pilot. Planner commits the builder's tested changes and passes the commit to an independent CLI reviewer. Report each reviewed batch to the user before further implementation. At finish update owning knowledge records and remove this task plan before delivery.
+
+## Batch evidence
+
+1. Direct picker ownership shipped on the task branch at `cb2a510`. The caller regression reproduced a second field change on `b05e061`, while the dismissal control passed. All 58 tests passed with Foundry 14.371 and headless Chromium after the fix. The independent CLI reviewer reported no findings.
