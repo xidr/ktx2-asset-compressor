@@ -32,7 +32,7 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 - [x] Fail the listing refresh with a valid field, then fail field selection after a successful refresh. In each case complete the independent follow-up, report the saved path and actual byte count with the specific issue, and verify one upload.
 - [x] Simulate a denied write, a collision and a completed write with a lost or ambiguous reply. Report a confirmed rejection with its available reason. Report **creation unconfirmed** for an ambiguous result, even if the filename subsequently appears. Preserve the field in every case and verify zero automatic retries. [Batch 4 evidence](#batch-4-evidence)
 
-### 5. Storage investigation and conditional integration · integration blocked
+### 5. Storage investigation and conditional integration · investigation reviewed, integration blocked
 
 - [x] Investigate whether a module running with normal GM permissions can create the exact sibling atomically in local User Data on Foundry 14.371. No qualifying operation was found. [Batch 5 evidence](#batch-5-evidence)
 - [ ] **Blocked until a qualifying operation is identified.** Verify that an occupied sibling retains its bytes and that concurrent distinct payloads produce exactly one confirmed creation and a download matching the winner.
@@ -88,3 +88,5 @@ A fresh reviewer reported no findings for `44aa17c..a48a546`. Six Chromium check
 The 14.371 investigation traced the public picker API through GM upload authorization and the local User Data backend. KTX2 uploads reject a name already occupied when checked. The subsequent file move has no condition requiring that name to remain absent. The other supported entry points examined provide no independent way to create the requested sibling exclusively. [Storage evidence and shipping condition](knowledge%20base/architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
 
 The December 8 GM checks preserved an existing sibling and produced one matching winner in a concurrent trial. Batch 5 used those recorded observations and ran an offline Chromium check confirming that neither the Convert button nor form submission can dispatch a production upload. Storage integration and the live GM/player pilot remain blocked. [Native observations](knowledge%20base/architecture/diagrams/03-workflows/convert-one-webp.md#native-foundry-checks-on-2026-12-08)
+
+A fresh reviewer reported no findings for `423e6dc..26b3c80`. The reviewer independently traced GM authorization and KTX2 file placement in the installed build, checked the public API and alternate upload destinations, and reran the offline dialog check.
