@@ -8,14 +8,15 @@ tags: [architecture, conversion]
 
 # Architecture delivery plan
 
-The first caller is an existing tile’s native texture picker on Foundry 14.371. The installed scaffold at `ca76430` contains a manifest and two language catalogs. The [feature record](../features/convert-a-webp-from-the-file-picker.md#implementation-and-evidence) tracks implementation on the task branch. The [tile workflow](diagrams/03-workflows/convert-one-webp.md) and [builder contracts](diagrams/04-component-implementation/conversion-contracts.md) define the remaining delivery checks.
+The first caller is an existing tile’s native texture picker on Foundry 14.371. The delivery checks follow the [tile workflow](diagrams/03-workflows/convert-one-webp.md) and [component contracts](diagrams/04-component-implementation/conversion-contracts.md).
 
-| Order | Work and dependencies | Evidence the planner needs |
-|---|---|---|
-| 1 | Use the reviewed picker, preferences, worker and dialog from batches 1–4. Batch 5 ruled out ordinary native upload as the exclusive writer. | Browser fixtures verified the conversion job with simulated storage. [Feature evidence](../features/convert-a-webp-from-the-file-picker.md#implementation-and-evidence) |
-| 2 | Replace the fixed sibling preview with one fresh UUID per conversion. Wire its captured destination to native FilePicker upload under the signed-in GM. | The preview, dispatched file and acknowledged path identify one KTX2 in the source folder, including escaped filenames. |
-| 3 | Verify the module-only path through the tile picker on 14.371 local User Data. | Exercise normal GM permissions, concurrent distinct outputs, occupied generated names, cancellation, ambiguous replies and original-field selection. |
-| 4 | After integrated checks pass, run the tile pilot on the operator-designated world, system and URL. | Record the deployed module revision and Foundry build. Use isolated GM/player sessions to verify field use, normal save or dismissal, reload, rendering and GM-only controls. |
+- [x] Build and review the native picker row, options and preferences, bundled worker, and dialog job with simulated storage. [Feature evidence](../features/convert-a-webp-from-the-file-picker.md#implementation-and-evidence)
+- [x] Establish the limits of exact sibling creation on Foundry 14.371 and adopt module-only upload to a UUID sibling. [Naming decision](../decisions/2026-12-09-uuid-sibling-native-upload.md)
+- [x] Integrate the captured preview path with native FilePicker and verify the module-only path on isolated 14.371 local User Data. [Native upload results](#native-upload-integration)
+- [x] Fix filenames that native multipart upload changes and verify that the dialog starts zero uploads for them. [Filename regression](#native-upload-integration)
+- [x] Complete fresh independent review of the filename fix.
+- [ ] Deploy the tested module revision.
+- [ ] Run the designated GM/player pilot. Record the deployed revision, field use, normal tile save or dismissal, player rendering after reload and GM-only controls. [Pilot procedure and acceptance](diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
 
 ## Native upload integration
 
@@ -23,7 +24,9 @@ The [production picker row](../../scripts/main.mjs) opens the [conversion dialog
 
 In the [14.371 local User Data integration check](../../tests/native-foundry-upload.test.mjs), two signed-in GM sessions encoded the same WebP with different presets. Both native uploads succeeded. Each dialog’s path and size, original field, refreshed listing and file on disk matched its own submission. An occupied generated name survived, an assistant GM denied upload permission received HTTP 403, and both the WebP and plain sibling retained their original bytes. The browser picker and world documents were fixtures. The FilePicker upload method, Foundry session handling, HTTP route and local storage were the installed implementation.
 
-The [controlled browser checks](../../tests/conversion-job.test.mjs) covered the accepted identical-name race, cancellation before dispatch and missing, ambiguous or mismatched replies. Independent review at `9de50af` found that a quoted source basename can produce a false confirmation. Native multipart upload wrote literal `%22` where the preview showed a quote, while the returned URL string still matched. Deployment and the live tile pilot are on hold for a regression and fresh review. [Pilot procedure and acceptance](diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
+The controlled browser checks covered the accepted same-name race, cancellation before dispatch and missing, ambiguous or mismatched replies. [Conversion job tests](../../tests/conversion-job.test.mjs)
+
+Independent review at `9de50af` found that a quoted basename could yield false confirmation. Foundry stored literal `%22` and returned a URL string that matched the preview encoding, so the picker selected a missing file. Browser multipart escapes double quotes and line breaks. Foundry’s parser can strip path components from multipart filenames. At `2370cd4`, the dialog explains when native upload cannot preserve the generated filename and disables **Convert**. Attempted form submission leaves the field and all files intact, starts zero source reads and sends zero uploads. The isolated 14.371 regression covers a double quote, CR, LF, backslash and a row whose decoded name contains a slash from a literal `%2F` on disk. A supported `Café 50%!.WeBp` fixture still produces both independent outputs with the expected UUID paths and bytes. With the installed Foundry 14.371 build configured, the full suite passed 77 of 77 tests with zero skips. Fresh independent review at `2370cd4` reported no findings and passed all 31 checks on rerun. [Native Foundry upload regression](../../tests/native-foundry-upload.test.mjs)
 
 <a id="storage-integration-is-blocked"></a>
 
@@ -65,6 +68,6 @@ The browser worker encoded a 64 × 32 WebP with opaque, semitransparent and tran
 
 ## Designated GM/player pilot
 
-The operator designated Foundry 14.371 world `gurps-4e-x-test`, system `gurps-4e-x`, at `https://foundry-dev.xidriel.me` for the module pilot. Record the deployed module revision and use separate GM and player sessions after the integrated checks pass.
+The operator designated Foundry 14.371 world `gurps-4e-x-test`, system `gurps-4e-x`, at `https://foundry-dev.xidriel.me` for the module pilot. Live acceptance awaits deployment of the tested module. Record the deployed module revision and use separate GM and player sessions. [Live acceptance](diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
 
 [Accepted ownership](component-boundaries.md) · [Architecture index](_overview.md)

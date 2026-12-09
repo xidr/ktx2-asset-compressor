@@ -71,6 +71,7 @@ Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture chan
 | When | Result |
 |---|---|
 | The GM changes an option and closes the dialog before pressing **Convert** | Remember the edit. The file, field and tile retain their prior state. **Restore defaults** also takes effect immediately. |
+| The generated basename contains characters that native multipart upload would change | Display the paths and the reason to rename the WebP. **Convert** stays disabled and form submission starts no read, encoding or upload. |
 | The conversion is running | Show reading, encoding and upload stages. Use measured progress when available and an indeterminate bar otherwise. A second press in this dialog cannot start another job. Browsing elsewhere cannot change the captured source or destination. |
 | Reading fails, the worker detects animation, or encoding fails | Stop before upload and show the stage and reason. Preserve the WebP, any existing KTX2 and the field. |
 | Two GMs convert the same WebP | Each dialog previews its own UUID path. With distinct names both uploads can succeed. If a generated name is already occupied at the native check, the request fails. A rare same-name race can replace bytes after both requests pass that check. |
@@ -86,7 +87,7 @@ Closing during encoding cancels the job. Once upload starts, the dialog stays op
 
 ## Acceptance checks
 
-Live acceptance of the module is pending. The [feature record](../../../features/convert-a-webp-from-the-file-picker.md#implementation-and-evidence) distinguishes the worker and simulated-upload checks from the earlier native Foundry upload and rendering observations below.
+Live acceptance of the reviewed module in the designated GURPS world awaits deployment. The isolated 14.371 integration covered two independent GM uploads, occupied-name rejection, denied permission and unsupported filenames. The native rendering baseline below used manually selected fixtures. [Integrated results](../../architecture-delivery-plan.md#native-upload-integration) · [Designated pilot](../../architecture-delivery-plan.md#designated-gmplayer-pilot)
 
 | Scenario | Expected result |
 |---|---|
@@ -108,6 +109,7 @@ Exercise the module through the original tile picker on 14.371 local User Data. 
 | Case | Expected result |
 |---|---|
 | Open two conversions on one row | Each previews a fresh full UUID path in the captured directory. Editing options, rerendering or browsing elsewhere preserves the displayed destination for that run. Use mixed-case WebP and encoded spaces. Compare the preview, submitted filename and canonical returned path. |
+| Preview a generated basename with a double quote, CR, LF, backslash or a slash exposed by decoding the row name | The dialog explains why the WebP must be renamed and disables **Convert**. Attempt form submission and count zero reads and zero uploads. Verify the source, directory contents and original tile field retain their prior values. |
 | Eligible GM and permitted folder | With only the module installed, one submit sends one native upload. Check downloaded bytes and reported size. With the adapter unavailable, Convert and form submission send zero uploads. Players have no row action. Exercise denied upload permission or a read-only destination and verify zero file changes or field updates. |
 | Two GMs, same WebP, distinct UUIDs and KTX2 payloads | Both can succeed. Compare each downloaded output with its own payload. Each dialog reports its own path and size. Only the matching confirmation may reach that GM’s original live field. |
 | Pre-occupy the generated name before upload | Native rejection leaves the occupied bytes and field intact. Report the available reason. Count one request, zero retries and zero alternate names. |
@@ -143,4 +145,4 @@ Playwright MCP exercised Foundry 14.371 in the running `gurps-4e-x-test` world w
 | GM uploads a different KTX2 to an existing fixture filename | The original bytes survive | Foundry rejected the second upload. SHA-256 matched before and after. |
 | GM starts two simultaneous uploads of different KTX2 bytes to one unused name | One succeeds and its bytes survive | In one trial, one upload returned a saved path, the other returned a collision error, and the downloaded file matched the successful upload. An atomic create guarantee remains unverified. |
 
-Both clients also reported missing PNG assets on the pre-existing active scene. The expected collision errors concerned only the disposable uploads. Source deletion remains outside the native File Picker operations identified for this build. The module's encoder, dialog and automatic field selection still require their own live checks once implemented.
+Both clients also reported missing PNG assets on the pre-existing active scene. The expected collision errors concerned only the disposable uploads. Source deletion remains outside the native File Picker operations identified for this build. The module's encoder, dialog and automatic field selection are covered by isolated checks and still require the live GM/player pilot. [Module evidence](../../../features/convert-a-webp-from-the-file-picker.md#implementation-and-evidence)
