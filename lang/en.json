@@ -17,6 +17,7 @@
       "preferenceError": "Could not save your conversion preferences.",
       "convert": "Convert",
       "writerUnavailable": "File upload is unavailable in this picker.",
+      "unsupportedFilename": "Foundry cannot preserve this filename during upload. Rename the WebP to remove double quotes, slashes or line breaks.",
       "reading": "Reading WebP",
       "encoding": "Encoding KTX2",
       "uploading": "Uploading KTX2",

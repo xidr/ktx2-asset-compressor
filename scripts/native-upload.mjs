@@ -17,6 +17,12 @@ export function prepareDestination({name, source, directory}) {
   return Object.freeze({directory, source, filename, path});
 }
 
+// Browser multipart escapes quotes and line breaks. Foundry's multipart parser
+// also discards path components when extracting the multipart basename.
+export function supportsUploadFilename(filename) {
+  return !/["/\\\r\n]/.test(filename);
+}
+
 export function nativeUploader(picker) {
   const FilePicker = picker.constructor;
   if (typeof FilePicker.upload !== "function") return undefined;

@@ -1,6 +1,6 @@
 import {encodeWebP} from "./encoder.mjs";
 import {finishInPicker} from "./file-picker.mjs";
-import {prepareDestination} from "./native-upload.mjs";
+import {prepareDestination, supportsUploadFilename} from "./native-upload.mjs";
 import {DEFAULT_OPTIONS, readPreferences, savePreferences} from "./preferences.mjs";
 import {waitForReply} from "./wait-for-reply.mjs";
 
@@ -27,7 +27,7 @@ async function readWebP(path, signal, progress) {
   return new Response(measured).arrayBuffer();
 }
 
-function dialogContent(document, context, sibling, canCreate) {
+function dialogContent(document, context, sibling, uploadWarning) {
   const content = document.createElement("div");
   content.innerHTML = `
     <dl>
@@ -44,16 +44,18 @@ function dialogContent(document, context, sibling, canCreate) {
     <label><input type="checkbox" name="useField"> <span data-label="useField"></span></label>
     <p data-label="noField"></p>
     <button type="button" name="restore" data-label="restore"></button>
-    <p data-label="writerUnavailable"></p>
+    <p data-upload-warning></p>
     <div role="status" aria-live="polite"></div>
     <progress hidden></progress>`;
+  const warning = content.querySelector("[data-upload-warning]");
+  if (uploadWarning) warning.dataset.label = uploadWarning;
+  else warning.remove();
   for (const element of content.querySelectorAll("[data-label]")) {
     element.textContent = label(element.dataset.label);
   }
   content.querySelector('[data-path="source"]').textContent = context.path;
   content.querySelector('[data-path="sibling"]').textContent = sibling;
   if (context.binding) content.querySelector('[data-label="noField"]').remove();
-  if (canCreate) content.querySelector('[data-label="writerUnavailable"]').remove();
   return content;
 }
 
@@ -70,17 +72,20 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   constructor(context, {createSibling} = {}) {
     const {picker} = context;
     const destination = prepareDestination(context);
+    let uploadWarning;
+    if (!supportsUploadFilename(destination.filename)) uploadWarning = "unsupportedFilename";
+    else if (!createSibling) uploadWarning = "writerUnavailable";
     super({
       window: {title: "ktx2-asset-compressor.picker.convert"},
-      content: dialogContent(picker.element.ownerDocument, context, decodeURIComponent(destination.path), Boolean(createSibling)),
+      content: dialogContent(picker.element.ownerDocument, context, decodeURIComponent(destination.path), uploadWarning),
       buttons: [
-        {action: "convert", label: prefix + "convert", disabled: !createSibling},
+        {action: "convert", label: prefix + "convert", disabled: Boolean(uploadWarning)},
         {action: "dismiss", label: "APPLICATION.ACTIONS.Close", type: "button"}
       ]
     });
     this.#context = context;
     this.#destination = destination;
-    this.#create = createSibling;
+    this.#create = uploadWarning ? undefined : createSibling;
     this.addEventListener("render", () => this.#bindOptions());
   }
 

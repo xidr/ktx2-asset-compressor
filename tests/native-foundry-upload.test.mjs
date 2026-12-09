@@ -10,12 +10,18 @@ import {webp, etc1s} from "./writer-textures.mjs";
 
 const folder = "GM Assets";
 const directory = encodeURIComponent(folder);
-const source = `${directory}/An%20Inn.WeBp`;
-const plain = "An Inn.ktx2";
+const sourceName = "Café 50%!.WeBp";
+const source = `${directory}/${encodeURIComponent(sourceName)}`;
+const plain = "Café 50%!.ktx2";
 
 // The picker UI is the project's Chromium tile fixture. Load the installed FilePicker
 // class for its actual upload, FormData, fetch, reply handling and browse methods.
-async function openPicker(t, {origin, data, root, signIn}, {role, permissions, id}) {
+async function openPicker(t, {origin, data, root, signIn}, {role, permissions, id, diskName = sourceName, target = folder}) {
+  const directory = encodeURIComponent(target);
+  const filePath = join(data, target, diskName);
+  const source = config.files.storages.data.toClientPath(filePath, data);
+  // FilePicker derives the row name by decoding the last segment of the listing URL.
+  const name = decodeURIComponent(source.split("/").pop());
   const page = await fixture(t, {origin});
   const cookie = await signIn(role, permissions);
   await page.context().addCookies([{url: origin, name: "session", value: cookie.slice("session=".length)}]);
@@ -30,14 +36,18 @@ async function openPicker(t, {origin, data, root, signIn}, {role, permissions, i
     uploads.push({bytes: Buffer.from(await file.arrayBuffer()), filename: file.name, reply});
     await route.continue();
   });
-  await page.route(`**/${source}`, async route => route.fulfill({contentType: "image/webp", body: await readFile(join(data, folder, "An Inn.WeBp"))}));
+  const reads = [];
+  await page.route(url => url.pathname === "/" + source, async route => {
+    reads.push(route.request().url());
+    await route.fulfill({contentType: "image/webp", body: await readFile(filePath)});
+  });
   await page.route("**/client/applications/apps/file-picker.mjs", route => route.fulfill({
     contentType: "text/javascript", path: join(root, "client/applications/apps/file-picker.mjs")
   }));
   // The UI shell and socket transport are fixtures. The listing comes from the same
   // local backend that processed the upload, with Foundry's own encoded client paths.
   await page.exposeFunction("listAssets", (target, options) => config.files.storages.data.getFiles({target, ...options}));
-  await page.evaluate(async ({directory, source, id}) => {
+  await page.evaluate(async ({directory, source, id, name}) => {
     const imports = {
       "/client/applications/api/application.mjs": "data:text/javascript,export default class {}",
       "/client/applications/api/handlebars-application.mjs": "data:text/javascript,export default base=>base",
@@ -67,17 +77,24 @@ async function openPicker(t, {origin, data, root, signIn}, {role, permissions, i
       fieldA.value = path;
     };
     fieldA.value = source;
-    picker.element.querySelector('[data-name="An Inn.WeBp"]').dataset.path = source;
+    const row = picker.element.querySelector('[data-name="An Inn.WeBp"]');
+    row.dataset.name = name;
+    row.textContent = name;
+    row.dataset.path = source;
+    row.dataset.testSource = "";
     render();
-  }, {directory, source, id});
-  return {page, uploads};
+  }, {directory, source, id, name});
+  return {page, uploads, reads, name, target, source};
 }
 
-async function preview({page}) {
-  await page.locator('#picker [data-name="An Inn.WeBp"] button').click();
+async function preview({page, name, target}) {
+  await page.locator("#picker [data-test-source] button").click();
   const display = await page.locator('dd[data-path="sibling"]').textContent();
-  assert.match(display, /^GM Assets\/An Inn-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.ktx2$/i);
-  return display.slice(folder.length + 1);
+  const prefix = target + "/" + name.slice(0, -5) + "-";
+  // The dialog template parses HTML, which normalizes carriage returns in text.
+  assert.equal(display.slice(0, -41), prefix.replace(/\r\n?/g, "\n"));
+  assert.match(display.slice(-41), /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.ktx2$/i);
+  return display.slice(target.length + 1);
 }
 
 const submit = ({page}) => page.getByRole("button", {name: "Convert", exact: true}).click();
@@ -100,10 +117,10 @@ test("14.371 tile conversions upload once through native FilePicker to isolated 
   world.origin = `http://127.0.0.1:${server.address().port}`;
   const location = join(world.data, folder);
   await mkdir(location);
-  await writeFile(join(location, "An Inn.WeBp"), webp);
+  await writeFile(join(location, sourceName), webp);
   await writeFile(join(location, plain), etc1s);
   async function checkSources() {
-    assert.deepEqual(await readFile(join(location, "An Inn.WeBp")), webp);
+    assert.deepEqual(await readFile(join(location, sourceName)), webp);
     assert.deepEqual(await readFile(join(location, plain)), etc1s);
   }
   const role = CONST.USER_ROLES.GAMEMASTER;
@@ -153,4 +170,25 @@ test("14.371 tile conversions upload once through native FilePicker to isolated 
   assert.equal(await denied.page.evaluate(() => fieldA.value), source);
   assert.deepEqual((await readdir(location)).sort(), before);
   await checkSources();
+
+  const target = "maps";
+  const assets = join(world.data, target);
+  await mkdir(assets);
+  for (const diskName of ['An"Inn.WeBp', "An\rInn.WeBp", "An\nInn.WeBp", "An\\Inn.WeBp", "An%2FInn.WeBp"]) {
+    await writeFile(join(assets, diskName), webp);
+    const filesBefore = (await readdir(assets)).sort();
+    const job = await openPicker(t, world, {role, id: "gmUnsupported", diskName, target});
+    await preview(job);
+    assert.ok(await job.page.getByRole("button", {name: "Convert", exact: true}).isDisabled());
+    assert.match(await job.page.locator("[data-upload-warning]").textContent(), /rename the WebP/i);
+    await job.page.locator("dialog form").evaluate(form => form.requestSubmit());
+    assert.equal(await result(job).textContent(), "");
+    assert.ok(await job.page.locator("dialog progress").isHidden());
+    await job.page.getByRole("button", {name: "Close", exact: true}).click();
+    assert.equal(await job.page.evaluate(() => fieldA.value), job.source);
+    assert.deepEqual(job.reads, []);
+    assert.deepEqual(job.uploads, []);
+    assert.deepEqual(await readFile(join(assets, diskName)), webp);
+    assert.deepEqual((await readdir(assets)).sort(), filesBefore);
+  }
 });
