@@ -361,6 +361,28 @@ test("browsing during encoding preserves the request and original field while le
     [{preset: "uastc", mipmaps: true}, [output], [], [output], "tokens"]);
 });
 
+test("dismissing the tile picker before upload confirmation preserves the original field", async t => {
+  const {page} = await jobFixture(t);
+  await startDelayedUpload(page);
+  await page.evaluate(() => {
+    picker.rendered = false;
+    picker.element.remove();
+  });
+  assert.equal(await page.locator("#picker").count(), 0);
+  assert.ok(await page.evaluate(() => fieldA.isConnected && fieldA.form.isConnected && fieldA.picker === picker));
+  assert.deepEqual(await page.evaluate(() => [fieldA.value, selections]), [source, []]);
+
+  await page.evaluate(() => answer("created"));
+  await waitForStage(page, "The original listing is unavailable.");
+  await page.waitForFunction(path => fieldA.value === path, output);
+
+  assert.deepEqual(await page.evaluate(path => [
+    uploads.map(upload => upload.destination.path), selections, browses, renders,
+    fieldA.value, fieldB.value, files.get(path)
+  ], output), [[output], [output], [], 0, output, "other.webp", [11, 22, 33]]);
+  assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes). The original listing is unavailable.`);
+});
+
 for (const scenario of ["unchecked", "standalone", "closed tile", "replaced picker", "listing failure", "selection failure", "dismissed picker"]) {
   test(`confirmed creation reports the picker outcome for ${scenario}`, async t => {
     const {page} = await jobFixture(t, {bound: scenario !== "standalone"});
