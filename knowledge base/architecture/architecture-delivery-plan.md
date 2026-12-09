@@ -23,7 +23,7 @@ The [production picker row](../../scripts/main.mjs) opens the [conversion dialog
 
 In the [14.371 local User Data integration check](../../tests/native-foundry-upload.test.mjs), two signed-in GM sessions encoded the same WebP with different presets. Both native uploads succeeded. Each dialog’s path and size, original field, refreshed listing and file on disk matched its own submission. An occupied generated name survived, an assistant GM denied upload permission received HTTP 403, and both the WebP and plain sibling retained their original bytes. The browser picker and world documents were fixtures. The FilePicker upload method, Foundry session handling, HTTP route and local storage were the installed implementation.
 
-The [controlled browser checks](../../tests/conversion-job.test.mjs) covered the accepted identical-name race, cancellation before dispatch and missing, ambiguous or mismatched replies. The live tile save, dismissal and GM/player rendering checks follow on the designated instance. [Pilot procedure and acceptance](diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
+The [controlled browser checks](../../tests/conversion-job.test.mjs) covered the accepted identical-name race, cancellation before dispatch and missing, ambiguous or mismatched replies. Independent review at `9de50af` found that a quoted source basename can produce a false confirmation. Native multipart upload wrote literal `%22` where the preview showed a quote, while the returned URL string still matched. Deployment and the live tile pilot are on hold for a regression and fresh review. [Pilot procedure and acceptance](diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
 
 <a id="storage-integration-is-blocked"></a>
 

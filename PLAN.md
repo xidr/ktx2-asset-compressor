@@ -42,6 +42,8 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 - [x] Apply the accepted UUID sibling decision at `8d5af26`. Each dialog captures a fresh random UUID at preview. Upload the fixed filename once through the signed-in GM’s native FilePicker. The maintainer accepts replacement if identical generated names race past Foundry’s check.
 - [x] Verify and integrate the accepted path through the dialog. Exercise authorized and denied writes, occupied names, two GMs sending distinct bytes, source preservation, mixed-case extensions, encoded spaces and an output larger than its source. Compare the preview, returned path, listing and stored bytes. Recheck zero uploads after cancellation and zero retries or field changes after an ambiguous reply. Only confirmed creation can reach the original live field, form and picker.
 
+- [ ] Resolve the independent review finding at `9de50af`. With a double quote in the source basename, native multipart upload stored literal `%22`, returned the expected URL string and caused the original field to select a missing file. The 77 passing tests did not include this case. Deployment and the live pilot await the fix and fresh review.
+
 ### 6. Live Foundry VTT checks
 
 - [x] **Native baseline, 2026-12-08.** On Foundry 14.371, isolated GM and player sessions in `gurps-4e-x-test` (`gurps-4e-x`) verified native fixture upload, manual KTX2 tile selection and save, and rendering after reopening the scene. The compressor scaffold at `ca76430` was inactive. [Recorded observations](knowledge%20base/architecture/diagrams/03-workflows/convert-one-webp.md#native-foundry-checks-on-2026-12-08)
