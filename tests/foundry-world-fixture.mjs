@@ -9,7 +9,7 @@ import {pathToFileURL} from "node:url";
 
 // Feed the installed Express application an in-memory HTTP exchange, including
 // its normal cookie/header handling. No listener, browser profile or world files.
-export function post(app, url, type, body, sessionCookie) {
+function post(app, url, type, body) {
   const socket = new Socket();
   const req = new IncomingMessage(socket);
   const res = new ServerResponse(req);
@@ -21,7 +21,6 @@ export function post(app, url, type, body, sessionCookie) {
     "content-type": type,
     "content-length": String(body.length)
   };
-  if (sessionCookie) req.headers.cookie = sessionCookie;
   req.push(body);
   req.push(null);
   return new Promise((done, reject) => {
@@ -48,11 +47,11 @@ export async function foundryWorld(t, world) {
   const {default: Express} = await load("dist/server/express.mjs");
   const {default: User} = await load("dist/database/documents/user.mjs");
   const {createPassword} = await load("dist/core/auth.mjs");
-  const data = await mkdtemp(join(tmpdir(), "foundry-writer-route-"));
+  const data = await mkdtemp(join(tmpdir(), "foundry-native-upload-"));
   t.after(() => rm(data, {recursive: true, force: true}));
 
   // The world, activity and document lookup are in-memory fixtures. JoinView,
-  // the session middleware, server User methods and filesystem writer are real.
+  // the session middleware, server User methods and native upload route are real.
   globalThis.release = {...release, version: "14.371"};
   globalThis.startupMessages = [];
   globalThis.logger = {info() {}, silly() {}};

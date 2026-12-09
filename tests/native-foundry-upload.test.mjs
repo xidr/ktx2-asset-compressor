@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {test} from "node:test";
 import {fixture} from "./picker-fixture.mjs";
 import {foundryWorld} from "./foundry-world-fixture.mjs";
-import {webp, etc1s} from "./writer-textures.mjs";
+import {webp, etc1s} from "./texture-fixtures.mjs";
 
 const folder = "GM Assets";
 const directory = encodeURIComponent(folder);
