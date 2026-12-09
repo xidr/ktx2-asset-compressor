@@ -1,7 +1,7 @@
 {
   "id": "ktx2-asset-compressor",
   "title": "KTX2 Asset Compressor",
-  "description": "Preview WebP and sibling KTX2 paths in the native File Picker and remember conversion options for each GM in each world.",
+  "description": "Convert a static WebP to a KTX2 texture in the same folder using the native File Picker.",
   "version": "0.1.0",
   "compatibility": {
     "minimum": "14"

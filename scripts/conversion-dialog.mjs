@@ -1,5 +1,6 @@
 import {encodeWebP} from "./encoder.mjs";
 import {finishInPicker} from "./file-picker.mjs";
+import {prepareDestination} from "./native-upload.mjs";
 import {DEFAULT_OPTIONS, readPreferences, savePreferences} from "./preferences.mjs";
 import {waitForReply} from "./wait-for-reply.mjs";
 
@@ -67,22 +68,18 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   #fraction;
 
   constructor(context, {createSibling} = {}) {
-    const {name, directory, source, picker} = context;
-    const filename = name.replace(/\.webp$/i, ".ktx2");
-    const folder = directory.replace(/\/$/, "");
-    const sibling = [decodeURIComponent(folder), filename].filter(Boolean).join("/");
-    // Give encodeURL a path so a colon in the basename cannot be interpreted as a URI scheme.
-    const path = [folder, foundry.utils.encodeURL("/" + filename).slice(1)].filter(Boolean).join("/");
+    const {picker} = context;
+    const destination = prepareDestination(context);
     super({
       window: {title: "ktx2-asset-compressor.picker.convert"},
-      content: dialogContent(picker.element.ownerDocument, context, sibling, Boolean(createSibling)),
+      content: dialogContent(picker.element.ownerDocument, context, decodeURIComponent(destination.path), Boolean(createSibling)),
       buttons: [
         {action: "convert", label: prefix + "convert", disabled: !createSibling},
         {action: "dismiss", label: "APPLICATION.ACTIONS.Close", type: "button"}
       ]
     });
     this.#context = context;
-    this.#destination = Object.freeze({directory, source, filename, path});
+    this.#destination = destination;
     this.#create = createSibling;
     this.addEventListener("render", () => this.#bindOptions());
   }

@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {action, fixture, readPath} from "./picker-fixture.mjs";
 
+const uuidPattern = /-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.ktx2$/;
+
+async function previewLabels(page) {
+  const values = await page.locator("dialog dl > *").allTextContents();
+  assert.match(values[3], uuidPattern);
+  values[3] = values[3].replace(uuidPattern, "-UUID.ktx2");
+  return values;
+}
+
 for (const mode of ["details", "thumbs", "tiles", "images"]) {
   test(`${mode} binds the clicked row once and preserves native interactions`, async t => {
     const page = await fixture(t, {mode});
@@ -13,6 +22,9 @@ for (const mode of ["details", "thumbs", "tiles", "images"]) {
     await page.keyboard.press("Enter");
     await button.click();
     assert.deepEqual(await page.evaluate(() => previews.map(p => p.content.querySelector('[data-path="source"]').textContent)), Array(2).fill(readPath));
+    const siblings = await page.locator('dialog [data-path="sibling"]').allTextContents();
+    assert.ok(siblings.every(path => uuidPattern.test(path)));
+    assert.notEqual(siblings[0], siblings[1]);
     assert.equal(await page.evaluate(() => selected), "maps/other.webp");
     assert.equal(await button.evaluate(el => el.dispatchEvent(new DragEvent("dragstart", {bubbles: true, cancelable: true}))), false);
     assert.equal(await page.evaluate(() => drags), 0);
@@ -150,7 +162,7 @@ test("Russian row label and preview resolve through the manifest catalog", async
   const page = await fixture(t, {locale: "ru"});
   await page.getByRole("button", {name: "Преобразовать An Inn.WeBp в KTX2"}).click();
   const dialog = page.getByRole("dialog");
-  assert.deepEqual(await dialog.locator("dl > *").allTextContents(), ["Исходный WebP", readPath, "Выходной KTX2", "maps/An Inn.ktx2"]);
+  assert.deepEqual(await previewLabels(page), ["Исходный WebP", readPath, "Выходной KTX2", "maps/An Inn-UUID.ktx2"]);
   assert.equal(await dialog.getByLabel("Предустановка").inputValue(), "etc1s");
   assert.equal(await dialog.getByLabel("Мип-карты").isChecked(), true);
 });
@@ -190,7 +202,7 @@ test("edit both presets, close during a pending save, reopen and restore default
   const page = await fixture(t);
   await openOptions(page);
   assert.deepEqual(await choices(page), defaults);
-  assert.deepEqual(await page.locator("dialog dl > *").allTextContents(), ["Source WebP", readPath, "Output KTX2", "maps/An Inn.ktx2"]);
+  assert.deepEqual(await previewLabels(page), ["Source WebP", readPath, "Output KTX2", "maps/An Inn-UUID.ktx2"]);
   assert.deepEqual(await page.locator("dialog option").allTextContents(), ["Smaller file (ETC1S)", "Higher detail (UASTC)"]);
   await page.evaluate(() => {
     const gate = new Promise(resolve => { window.release = resolve; });
@@ -271,6 +283,6 @@ test("the output preview decodes the storage directory once and preserves the ba
     render();
   }, {source, directory});
   await page.getByRole("button", {name: "Convert 50% Keep.webp.WeBp to KTX2"}).click();
-  assert.deepEqual(await page.locator("dialog dd").allTextContents(), [source, "maps/GM Assets/%20/50% Keep.webp.ktx2"]);
+  assert.deepEqual(await previewLabels(page), ["Source WebP", source, "Output KTX2", "maps/GM Assets/%20/50% Keep.webp-UUID.ktx2"]);
   assert.equal(await page.evaluate(() => picker.target), directory);
 });

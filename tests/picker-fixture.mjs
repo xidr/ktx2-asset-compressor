@@ -11,17 +11,19 @@ let browser;
 before(async () => { browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH}); });
 after(async () => { await browser?.close(); });
 
-export async function fixture(t, {mode = "details", locale = "en", isGM = true} = {}) {
+export async function fixture(t, {mode = "details", locale = "en", isGM = true, origin = "http://fixture.test", beforeClose} = {}) {
   const page = await browser.newPage();
-  t.after(() => page.close());
+  t.after(async () => {
+    try { await beforeClose?.(page); } finally { await page.close(); }
+  });
   // Intercept the fixture origin. Every runtime module and locale comes from this checkout.
-  await page.context().route("http://fixture.test/**", async route => {
+  await page.context().route(`${origin}/**`, async route => {
     const path = new URL(route.request().url()).pathname.slice(1);
     if (!path) return route.fulfill({contentType: "text/html", body: "<!doctype html><title>Picker fixture</title>"});
     const body = await readFile(new URL(path, root));
     return route.fulfill({contentType: path.endsWith(".css") ? "text/css" : path.endsWith(".wasm") ? "application/wasm" : "text/javascript", body});
   });
-  await page.goto("http://fixture.test/");
+  await page.goto(`${origin}/`);
   const catalog = manifest.languages.find(entry => entry.lang === locale);
   const strings = JSON.parse(await readFile(new URL(catalog.path, root)));
   await page.evaluate(async ({manifest, mode, strings, isGM, readPath}) => {

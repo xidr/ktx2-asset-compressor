@@ -16,7 +16,7 @@
       "restore": "Restore defaults",
       "preferenceError": "Could not save your conversion preferences.",
       "convert": "Convert",
-      "writerUnavailable": "Conversion is unavailable until storage can create the sibling without overwriting an existing file.",
+      "writerUnavailable": "File upload is unavailable in this picker.",
       "reading": "Reading WebP",
       "encoding": "Encoding KTX2",
       "uploading": "Uploading KTX2",

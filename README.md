@@ -1,6 +1,8 @@
 # KTX2 Asset Compressor
 
-A system-independent Foundry VTT module project for converting a static WebP into a sibling KTX2 texture from the File Picker. The scaffold contains a manifest, English and Russian action labels, and the project knowledge base. The picker action, encoder and upload adapter are planned.
+In a writable local User Data folder, a GM can open the native File Picker, choose **Convert to KTX2** on a static WebP row, and preview the generated filename. The module encodes the texture in the browser and uploads it through Foundry. Converting `maps/inn.webp` creates a file named `maps/inn-<uuid>.ktx2` alongside the original. Each conversion gets a fresh UUID.
+
+With **Use it in the current field** checked, a matching upload confirmation fills the original field if it is still open. Save the tile normally to keep the change.
 
 [First conversion and acceptance checks](knowledge%20base/architecture/diagrams/03-workflows/convert-one-webp.md) · [Knowledge index](knowledge%20base/INDEX.md) · [Agent instructions](AGENTS.md)
 

@@ -1,8 +1,8 @@
 # Foundry 14.371 local writer candidate
 
-The operator installs this Node preload alongside Foundry. It uses the running server’s own Express app, session manager, world database and local User Data storage. These are build-specific server interfaces. The module’s production Convert control stays disabled while the candidate is being qualified.
+This directory records the withdrawn server-side experiment at `2a9a5b9`. The module uses Foundry’s native FilePicker upload. Installing and enabling the module provides the conversion workflow. [Accepted native upload decision](../knowledge%20base/decisions/2026-12-09-uuid-sibling-native-upload.md)
 
-## Install for qualification
+## Historical qualification procedure
 
 1. Copy the complete `host-writer/` directory from one reviewed revision to an operator-owned directory **outside Foundry User Data and all web-served or uploadable directories**. Protect its files, parent directories, service configuration and executable dependencies against changes by the Foundry service account and upload users. Record the revision and the installed files’ SHA-256 digests. The candidate runs with the existing Foundry service identity.
 2. Select an existing disposable subdirectory under `Data/assets/` or `Data/worlds/<world>/assets/`. The asset directory and its ancestors must remain at their operator-designated locations for the duration of a request. Keep directory management with the trusted operator. The qualification needs Linux, local storage with unnamed file and hard-link support, and the publication helper’s Python runtime.
@@ -22,4 +22,4 @@ Use the authenticated world browser session. Send one same-origin POST to `found
 
 The route uses the Foundry 14.371 world middleware’s `req.user` and re-reads `express.sessions.get(req, res)`. It looks up the current world user with `db.User.get`, requiring an active user, Foundry’s `isGM` and `hasPermission("FILES_UPLOAD")`. Foundry includes assistant GMs in `isGM`, and their upload permission can be revoked. The host checks these conditions, the configured origin and asset directory before accepting the body. It checks the original session, active world, user authority and directory scope again immediately before publication.
 
-HTTP 201 confirms a created sibling and returns the encoded picker path and byte length. A known collision returns 409. Known permission and validation failures return a rejection. An ambiguous response or a lost confirmation leaves creation unconfirmed. The writer exposes no capability indicating production qualification. Exercise the [automatic writer checks](../knowledge%20base/architecture/diagrams/03-workflows/convert-one-webp.md#automatic-writer-checks) on the installed instance before integrating it with the module.
+HTTP 201 confirms a created sibling and returns the encoded picker path and byte length. A known collision returns 409. Known permission and validation failures return a rejection. An ambiguous response or a lost confirmation leaves creation unconfirmed. The writer exposes no capability indicating production qualification. The [historical writer checks](../knowledge%20base/architecture/diagrams/03-workflows/convert-one-webp.md#automatic-writer-checks) record the scope of the experiment.

@@ -38,9 +38,9 @@ Follow a workflow to the component that delivers its contract. Level 4 shows how
 
 ## Verified starting points
 
-Native Foundry observations are recorded below. The module acceptance checks await implementation.
+Native Foundry observations are recorded below. The module’s native upload has passed isolated integration checks. Live module acceptance is pending.
 
 | Task or behavior | Status and revision | Entry points and owner | Evidence and gaps |
 |---|---|---|---|
-| Fill a tile texture field and save | Native source trace, Foundry 14.371 | Tile appearance form, native file input and document sheet | [Tile entry point and earlier manual GM/player observations](diagrams/03-workflows/convert-one-webp.md#native-tile-entry-point). Automatic module selection awaits implementation. |
-| Create a local sibling under contention | Native source trace, Foundry 14.371 | Foundry upload and local User Data storage | [Storage assessment](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition). [Native upload integration](architecture-delivery-plan.md#native-upload-integration) can proceed with the approved UUID contract. |
+| Fill a tile texture field and save | Native source trace, Foundry 14.371 | Tile appearance form, native file input and document sheet | [Tile entry point and earlier manual GM/player observations](diagrams/03-workflows/convert-one-webp.md#native-tile-entry-point). The integrated fixture confirms automatic field selection. Live tile save and dismissal are pending. |
+| Create a local sibling under contention | Native source trace, Foundry 14.371 | Foundry upload and local User Data storage | [Storage assessment](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition). [Native upload integration](architecture-delivery-plan.md#native-upload-integration) records independent two-GM uploads on local User Data. |

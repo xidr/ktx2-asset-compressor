@@ -34,7 +34,7 @@ Integrate the previewed UUID path with native FilePicker upload under ordinary G
 
 ## Implementation and evidence
 
-The task branch connects the GM picker row and its remembered options to the bundled browser worker. At `a38a126` the production dialog has no upload adapter and disables **Convert**. Browser fixtures supply a simulated writer to exercise the dialog and picker through completion. The [encoder qualification](../architecture/architecture-delivery-plan.md#bundled-encoder-qualification) covers both presets with mipmaps on and off.
+The task branch connects the GM picker row, remembered options and bundled browser worker to Foundry’s native FilePicker upload. Two authenticated GMs saved independent ETC1S and UASTC outputs through the installed 14.371 upload route in an isolated integration test. The tests compare the reported path and byte count with the stored file, check the original field and preserve the source and plain sibling. [Native upload results](../architecture/architecture-delivery-plan.md#native-upload-integration) · [Encoder qualification](../architecture/architecture-delivery-plan.md#bundled-encoder-qualification)
 
 An offline Chromium check used Foundry 14.371’s installed dialog class with a fixture application shell. During a simulated upload, both Escape and the footer Close button kept the dialog open. After the writer confirmed the exact sibling, the dialog reported the 405-byte output, the picker refreshed once and the original field received the returned path once. The [live GM/player checks](../architecture/diagrams/03-workflows/convert-one-webp.md#acceptance-checks) still depend on verified storage integration and the designated pilot environment.
 

@@ -19,9 +19,11 @@ The first caller is an existing tile’s native texture picker on Foundry 14.371
 
 ## Native upload integration
 
-Storage integration can start under the [accepted UUID sibling decision](../decisions/2026-12-09-uuid-sibling-native-upload.md). At `a38a126`, the production row opens the dialog without an upload adapter, so Convert is disabled. The [picker entry point](../../scripts/main.mjs) opens the [conversion dialog](../../scripts/conversion-dialog.mjs). Supply the native adapter there, replace the fixed filename in the dialog’s destination with the captured UUID filename, and enable Convert for an eligible GM when the adapter is available. The module alone supplies the workflow.
+The [production picker row](../../scripts/main.mjs) opens the [conversion dialog](../../scripts/conversion-dialog.mjs) with the [native upload adapter](../../scripts/native-upload.mjs). Each conversion captures one UUID filename before preview and submits it once through the signed-in GM’s FilePicker. A matching success identifies the path and the dialog reports the submitted byte count. [Accepted naming and collision behavior](../decisions/2026-12-09-uuid-sibling-native-upload.md)
 
-Use the [native upload checks](diagrams/03-workflows/convert-one-webp.md#native-upload-checks) as the integration gate. The live GM/player tile pilot follows passing integrated checks and operator designation of the world, system and URL. The host candidate and its offline results below belong to the withdrawn deployment option.
+In the [14.371 local User Data integration check](../../tests/native-foundry-upload.test.mjs), two signed-in GM sessions encoded the same WebP with different presets. Both native uploads succeeded. Each dialog’s path and size, original field, refreshed listing and file on disk matched its own submission. An occupied generated name survived, an assistant GM denied upload permission received HTTP 403, and both the WebP and plain sibling retained their original bytes. The browser picker and world documents were fixtures. The FilePicker upload method, Foundry session handling, HTTP route and local storage were the installed implementation.
+
+The [controlled browser checks](../../tests/conversion-job.test.mjs) covered the accepted identical-name race, cancellation before dispatch and missing, ambiguous or mismatched replies. The live tile save, dismissal and GM/player rendering checks follow on the designated instance. [Pilot procedure and acceptance](diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
 
 <a id="storage-integration-is-blocked"></a>
 
@@ -61,8 +63,8 @@ The task branch pins the single-threaded WASM32 encoder from Basis Universal `v2
 
 The browser worker encoded a 64 × 32 WebP with opaque, semitransparent and transparent regions. All four combinations of preset and mipmap setting opened in the installed Foundry 14.371 KTX2 transcoder in an offline check. Each produced one level with mipmaps off and seven with mipmaps on. RGBA samples retained the expected orientation and alpha values, and all four outputs transcoded to BC7. The live GM/player pilot remains in the [tile workflow](diagrams/03-workflows/convert-one-webp.md#acceptance-checks).
 
-## Open questions for the roadmap planner
+## Designated GM/player pilot
 
-Which world, host system and server URL will the operator designate for the isolated GM and player checks after integration passes?
+The operator designated Foundry 14.371 world `gurps-4e-x-test`, system `gurps-4e-x`, at `https://foundry-dev.xidriel.me` for the module pilot. Record the deployed module revision and use separate GM and player sessions after the integrated checks pass.
 
 [Accepted ownership](component-boundaries.md) · [Architecture index](_overview.md)

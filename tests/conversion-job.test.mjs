@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {test} from "node:test";
 import {fixture} from "./picker-fixture.mjs";
 
 const directory = "maps/GM%20Assets/%2520";
-const filename = "tile:50% Keep.webp.ktx2";
-const output = directory + "/tile%3A50%25%20Keep.webp.ktx2";
+const uuid = "5b771946-9c60-49ef-8098-e8f481244d3b";
+const filename = `tile:50% Keep.webp-${uuid}.ktx2`;
+const output = `${directory}/tile%3A50%25%20Keep.webp-${uuid}.ktx2`;
+const plain = `${directory}/tile%3A50%25%20Keep.webp.ktx2`;
+const hash = bytes => createHash("sha256").update(Buffer.from(bytes)).digest("hex");
 const source = "/foundry/" + directory + "/tile%3A50%25%20Keep.webp.WeBp";
 const open = page => page.locator('#picker [data-name="tile:50% Keep.webp.WeBp"] button').click();
 const convert = page => page.locator('dialog [data-action="convert"]').click();
@@ -12,8 +16,13 @@ const status = page => page.getByRole("status");
 const waitForStage = (page, message) => page.waitForFunction(text =>
   document.querySelector('[role="status"]')?.textContent.includes(text), message);
 
-async function jobFixture(t, {realWorker = false, bound = true, locale = "en", bytes, httpStatus = 200} = {}) {
-  const page = await fixture(t, {locale});
+async function jobFixture(t, {realWorker = false, bound = true, locale = "en", bytes, httpStatus = 200, jobUUID = uuid, measuredProgress = false} = {}) {
+  let input;
+  const page = await fixture(t, {locale, beforeClose: async page => {
+    const [webp, existing] = await page.evaluate(([s, p]) => [files.get(s), files.get(p)], [source, plain]);
+    assert.equal(hash(webp), hash(input));
+    assert.equal(hash(existing), hash([41, 42]));
+  }});
   const generated = await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 16;
@@ -24,14 +33,15 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
     const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/webp"));
     return Array.from(new Uint8Array(await blob.arrayBuffer()));
   });
-  const input = bytes ?? generated;
+  input = bytes ?? generated;
   const reads = [];
   await page.context().route("**/foundry/maps/**", async route => {
     reads.push(route.request().url());
     await route.fulfill({status: httpStatus, contentType: "image/webp", body: Buffer.from(input),
       headers: {"content-length": String(input.length)}});
   });
-  await page.evaluate(async ({realWorker, bound, input, directory, source}) => {
+  await page.evaluate(async ({realWorker, bound, input, directory, source, plain, jobUUID, measuredProgress}) => {
+    crypto.randomUUID = () => jobUUID;
     const {openConversionDialog} = await import("/scripts/conversion-dialog.mjs");
     const {renderPicker} = await import("/scripts/file-picker.mjs");
     const row = picker.element.querySelector('[data-name="An Inn.WeBp"]');
@@ -39,7 +49,7 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
     row.dataset.path = source;
     picker.target = directory;
     picker.rendered = true;
-    window.files = new Map([[source, input]]);
+    window.files = new Map([[source, input], [plain, [41, 42]]]);
     window.uploads = [];
     window.browses = [];
     window.selections = [];
@@ -75,30 +85,45 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
         terminate() { window.terminated++; }
       };
     }
-    const services = {async createSibling(destination, buffer, progress) {
-      const bytes = Array.from(new Uint8Array(buffer));
-      uploads.push({destination, bytes});
-      window.uploadProgress = progress;
+    picker.constructor.upload = async (storage, target, file, body, options) => {
+      const path = target + "/" + foundry.utils.encodeURL("/" + file.name).slice(1);
+      const destination = {directory: target, source: storage, filename: file.name, path};
+      const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+      uploads.push({destination, bytes, type: file.type, body, options});
+      if (window.sharedUpload) return sharedUpload(path, bytes);
       return new Promise((resolve, reject) => {
         window.answer = kind => {
-          if (kind === "denied") return resolve({status: "rejected", reason: "Permission denied"});
-          if (files.has(destination.path)) return resolve({status: "rejected", reason: "File exists"});
+          if (kind === "denied") return resolve({error: "Permission denied"});
+          if (files.has(destination.path)) {
+            ui.notifications.error("File exists");
+            return resolve(false);
+          }
           files.set(destination.path, bytes);
           if (kind === "silent") {
-            window.confirmLate = () => resolve({status: "created", path: destination.path});
+            window.confirmLate = () => resolve({status: "success", path: destination.path});
             window.rejectLate = () => reject(Error("Connection lost"));
             return;
           }
           if (kind === "lost") return reject(Error("Connection lost"));
-          if (kind === "mismatch") return resolve({status: "created", path: "other/" + destination.filename});
+          if (kind === "mismatch") return resolve({status: "success", path: "other/" + destination.filename});
           if (kind === "missing") return resolve();
-          resolve({status: "created", path: destination.path});
+          if (kind === "empty") return resolve({});
+          if (kind === "ambiguous") return resolve({path: destination.path});
+          resolve({status: "success", path: destination.path});
         };
       });
-    }};
-    window.render = () => renderPicker(picker, picker.element, context => openConversionDialog(context, services));
+    };
+    if (measuredProgress) {
+      // Native FilePicker has no upload progress callback. Retain the measured-adapter contract check.
+      const {nativeUploader} = await import("/scripts/native-upload.mjs");
+      const services = {createSibling(destination, buffer, progress) {
+        window.uploadProgress = progress;
+        return nativeUploader(picker)(destination, buffer);
+      }};
+      window.render = () => renderPicker(picker, picker.element, context => openConversionDialog(context, services));
+    }
     render();
-  }, {realWorker, bound, input, directory, source});
+  }, {realWorker, bound, input, directory, source, plain, jobUUID, measuredProgress});
   return {page, reads, input};
 }
 
@@ -110,11 +135,11 @@ async function startDelayedUpload(page) {
   await page.waitForFunction(() => uploads.length === 1);
 }
 
-test("installed dialog explains the storage gate and cannot dispatch from the button or form", async t => {
+test("a dialog without native upload explains the unavailable action and cannot dispatch from the button or form", async t => {
   const page = await fixture(t);
   await page.locator('#picker [data-name="An Inn.WeBp"] button').click();
   assert.ok(await page.getByRole("button", {name: "Convert", exact: true}).isDisabled());
-  assert.ok(await page.getByText("Conversion is unavailable until storage", {exact: false}).isVisible());
+  assert.ok(await page.getByText("File upload is unavailable", {exact: false}).isVisible());
   const requests = [];
   page.on("request", req => requests.push(req.url()));
   await page.evaluate(() => dialog.element.querySelector("form").requestSubmit());
@@ -137,13 +162,14 @@ test("normal Convert reads the captured URL and sends real KTX2 bytes once to th
   const result = await page.evaluate(source => ({uploads, selections, browses, renders, persisted,
     field: fieldA.value, source: files.get(source), output: files.get(uploads[0].destination.path), listing: picker.result.files}), source);
   assert.equal(result.uploads.length, 1);
-  const [{destination, bytes}] = result.uploads;
+  const [{destination, bytes, type, body, options}] = result.uploads;
+  assert.deepEqual([type, body, options], ["image/ktx2", {}, {notify: false}]);
   assert.deepEqual(destination, {directory, source: "data", filename, path: output});
   assert.equal(Buffer.from(bytes).subarray(1, 7).toString(), "KTX 20");
   assert.equal(Buffer.from(bytes).readUInt32LE(40), 1); // levelCount
   assert.deepEqual(result.output, bytes);
   assert.deepEqual(result.source, input);
-  assert.deepEqual(result.listing, [source, output]);
+  assert.deepEqual(result.listing, [source, plain, output]);
   assert.equal(result.field, output);
   assert.deepEqual(result.selections, [output]);
   assert.equal(result.persisted, source);
@@ -167,11 +193,11 @@ test("closing during encoding cancels once and a late worker reply cannot upload
   assert.equal(await page.locator("dialog").count(), 0);
   assert.deepEqual(await page.getByRole("alert").allTextContents(), ["Conversion canceled before upload."]);
   assert.deepEqual(await page.evaluate(source => [terminated, uploads, selections, [...files], fieldA.value], source),
-    [1, [], [], [[source, input]], source]);
+    [1, [], [], [[source, input], [plain, [41, 42]]], source]);
 });
 
 test("upload wins the close race and keeps the dialog open through picker follow-up", async t => {
-  const {page} = await jobFixture(t);
+  const {page} = await jobFixture(t, {measuredProgress: true});
   await startDelayedUpload(page);
   assert.equal(await status(page).textContent(), "Uploading KTX2");
   await page.evaluate(() => { uploadProgress(2, 4); dialog.render(); });
@@ -191,7 +217,7 @@ test("upload wins the close race and keeps the dialog open through picker follow
   await waitForStage(page, "Saved ");
   assert.equal(await page.locator("progress").isHidden(), true);
   assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes).`);
-  assert.deepEqual(await page.evaluate(() => [terminated, uploads.length, selections, files.size]), [1, 1, [output], 2]);
+  assert.deepEqual(await page.evaluate(() => [terminated, uploads.length, selections, files.size]), [1, 1, [output], 3]);
   await page.getByRole("button", {name: "Close", exact: true}).click();
   assert.equal(await page.locator("dialog").count(), 0);
 });
@@ -249,11 +275,11 @@ for (const scenario of ["unchecked", "standalone", "closed tile", "replaced pick
     assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes).${expectedMessage[scenario] ?? ""}`);
     const applied = scenario === "listing failure" || scenario === "dismissed picker";
     assert.deepEqual(await page.evaluate(() => [uploads.length, fieldA.value, fieldB.value, persisted, files.size, renders]),
-      [1, applied ? output : source, "other.webp", source, 2, ["listing failure", "dismissed picker"].includes(scenario) ? 0 : 1]);
+      [1, applied ? output : source, "other.webp", source, 3, ["listing failure", "dismissed picker"].includes(scenario) ? 0 : 1]);
   });
 }
 
-for (const kind of ["denied", "collision", "lost", "missing", "mismatch"]) {
+for (const kind of ["denied", "collision", "lost", "missing", "empty", "ambiguous", "mismatch"]) {
   test(`upload result ${kind} retains the field and sends one request`, async t => {
     const {page, input} = await jobFixture(t, {locale: kind === "lost" ? "ru" : "en"});
     if (kind === "collision") await page.evaluate(path => files.set(path, [77]), output);
@@ -261,9 +287,10 @@ for (const kind of ["denied", "collision", "lost", "missing", "mismatch"]) {
     await page.evaluate(() => dialog.close());
     await page.evaluate(kind => answer(kind), kind);
     await page.waitForFunction(() => document.querySelector("progress").hidden);
-    const expected = {denied: "Upload rejected. Permission denied", collision: "Upload rejected. File exists",
-      lost: "Создание файла не подтверждено. Connection lost", missing: "Creation unconfirmed.", mismatch: "Creation unconfirmed."};
+    const expected = {denied: "Upload rejected. Permission denied", collision: "Upload rejected.",
+      lost: "Создание файла не подтверждено. Connection lost", missing: "Creation unconfirmed.", empty: "Creation unconfirmed.", ambiguous: "Creation unconfirmed.", mismatch: "Creation unconfirmed."};
     assert.equal(await status(page).textContent(), expected[kind]);
+    if (kind === "collision") assert.equal(await page.getByRole("alert").textContent(), "File exists");
     await page.evaluate(() => dialog.element.querySelector("form").requestSubmit());
     const surviving = kind === "denied" ? undefined : kind === "collision" ? [77] : [11, 22, 33];
     assert.deepEqual(await page.evaluate(([source, output]) => [files.get(source), files.get(output),
@@ -275,7 +302,7 @@ for (const kind of ["denied", "collision", "lost", "missing", "mismatch"]) {
 
 for (const lateReply of ["confirmLate", "rejectLate"]) {
   test(`silent upload acknowledgement expires and ignores ${lateReply}`, async t => {
-    const {page, input} = await jobFixture(t);
+    const {page, input} = await jobFixture(t, {measuredProgress: true});
     await page.clock.install();
     await startDelayedUpload(page);
     await page.evaluate(() => uploadProgress(0, 3));
@@ -365,7 +392,7 @@ test("reading reports measured progress and can close before any worker starts",
   assert.equal(await status(page).textContent(), "Reading WebP");
   await page.getByRole("button", {name: "Close", exact: true}).click();
   assert.deepEqual(await page.getByRole("alert").allTextContents(), ["Conversion canceled before upload."]);
-  assert.deepEqual(await page.evaluate(() => [typeof window.workerReply, uploads, files.size, selections]), ["undefined", [], 1, []]);
+  assert.deepEqual(await page.evaluate(() => [typeof window.workerReply, uploads, files.size, selections]), ["undefined", [], 2, []]);
 });
 
 test("fromButton binding sends a native change only to the same connected input and form", async t => {
@@ -391,3 +418,46 @@ test("fromButton binding sends a native change only to the same connected input 
   assert.deepEqual(await page.evaluate(() => [changes, fieldA.value, fieldB.value, persisted]),
     [[[true, output]], source, "other.webp", source]);
 });
+
+for (const identical of [false, true]) {
+  test(`two GMs submit distinct encodings with ${identical ? "identical" : "distinct"} UUIDs`, async t => {
+    const otherUUID = identical ? uuid : "09f71ed5-46fa-43b6-84d0-ce15055b21cb";
+    const first = await jobFixture(t, {realWorker: true});
+    const second = await jobFixture(t, {realWorker: true, bytes: first.input, jobUUID: otherUUID});
+    const pages = [first.page, second.page];
+    const paths = [output, output.replace(uuid, otherUUID)];
+    const files = new Map([[source, first.input], [plain, [41, 42]]]);
+    const writes = [];
+    const bothChecked = Promise.withResolvers();
+    for (const [index, page] of pages.entries()) {
+      await page.evaluate(id => { game.user.id = id; }, `gm${index}`);
+      await page.exposeFunction("sharedUpload", async (path, bytes) => {
+        // Both fixture callers observe the absent name before either stores its bytes.
+        assert.equal(files.has(path), false);
+        writes.push({index, path, bytes});
+        if (writes.length === 2) bothChecked.resolve();
+        await bothChecked.promise;
+        files.set(path, bytes);
+        return {status: "success", path};
+      });
+      await open(page);
+      assert.equal(await page.locator('dd[data-path="sibling"]').textContent(), decodeURIComponent(paths[index]));
+    }
+    await second.page.getByLabel("Preset").selectOption("uastc");
+    await Promise.all(pages.map(convert));
+    await Promise.all(pages.map(page => waitForStage(page, "Saved ")));
+    assert.equal(writes.length, 2);
+    assert.notEqual(hash(writes[0].bytes), hash(writes[1].bytes));
+    for (const {index, path, bytes} of writes) {
+      assert.equal(path, paths[index]);
+      assert.equal(await status(pages[index]).textContent(), `Saved ${path} (${bytes.length} bytes).`);
+      assert.deepEqual(await pages[index].evaluate(() => [uploads.length, selections, fieldA.value, persisted]),
+        [1, [path], path, source]);
+      if (!identical) assert.deepEqual(files.get(path), bytes);
+    }
+    if (identical) assert.ok(writes.some(({bytes}) => hash(bytes) === hash(files.get(output))));
+    assert.equal(hash(files.get(source)), hash(first.input));
+    assert.equal(hash(files.get(plain)), hash([41, 42]));
+    assert.equal(files.size, identical ? 3 : 4);
+  });
+}
