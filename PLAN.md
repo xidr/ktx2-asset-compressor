@@ -12,9 +12,9 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 - [x] Verify the four native views in Chromium fixtures, including rerenders, activating a different row from the selection, keyboard and drag behavior, ineligible sources, folders, permissions, player visibility, standalone and two-tile callers. Ten tests passed at `b452107`.
 - [x] Preserve tile A’s original binding across a window move and picker rerender while tile B stays open. The fix passed independent review at `d73d07b`. [Batch 1 evidence](#batch-1-evidence)
 
-### 2. Dialog options and preferences · one review finding open
+### 2. Dialog options and preferences · reviewed
 
-- [ ] Show the exact source and sibling paths in both locales. Derive the preview from the captured storage directory and basename, replacing only the final WebP suffix. Approved review fix: decode the directory once for display, preserve the encoded source and storage target, and test spaces and a literal percent in the folder name.
+- [x] Show the exact source and sibling paths in both locales. Decode the captured directory once for display and replace only the final WebP suffix in the basename. Verify spaces and a literal percent in folder names, and preserve the encoded source URL and original storage target.
 - [x] Default to **Smaller file** (ETC1S) with mipmaps and field use checked. Offer **Higher detail** (UASTC) and allow mipmaps to be cleared with either preset.
 - [x] Persist each edit in order per GM per world. Close before Convert, reopen, restore defaults and reopen again. Check two GMs in one world, one GM across worlds, and a visible error if a preference write fails. A standalone picker disables field use with a reason and preserves the saved choice. [Batch 2 evidence](#batch-2-evidence)
 
@@ -57,4 +57,6 @@ Independent review of `a9abab1..b452107` found a field-binding issue. Open a til
 
 All 16 Chromium fixture tests passed at `134ed54`. They exercised both locales, a mixed-case WebP suffix with an encoded space and percent sign, queued edits across immediate close and reopen, Restore defaults, standalone field availability and recovery from a preference write failure. The settings fixture exercised two GM identities in one world and the same GM identity in two worlds. The installed Foundry 14.371 settings implementation stores user-scoped records by user ID in the active world's settings collection. Live module acceptance is tracked in batch 6.
 
-Independent review of `de2f4f9..134ed54` found one issue. For a folder named `GM Assets`, the sibling preview showed `maps/GM%20Assets/Inn Yard.ktx2`. Foundry returns an encoded directory and a decoded row basename. The native picker decodes the directory for display. The proposed fix decodes the directory for the sibling preview while retaining the exact source path and captured storage target. The regression should include a space and a literal percent in the directory name. The reviewer also rerendered the dialog and observed the selected preset and one save per edit.
+Independent review of `de2f4f9..134ed54` found one issue. For a folder named `GM Assets`, the sibling preview showed `maps/GM%20Assets/Inn Yard.ktx2`. Foundry returns an encoded directory and a decoded row basename. The native picker decodes the directory for display. The reviewer also rerendered the dialog and observed the selected preset and one save per edit.
+
+The approved regression failed at `e9a306f`. At `50bb16d`, activating the picker row displayed `maps/GM Assets/%20/50% Keep.webp.ktx2` and preserved both the original source URL and the encoded picker target. The subfolder is literally named `%20`. A fresh reviewer reran all 16 Chromium fixture tests and reported no findings.
