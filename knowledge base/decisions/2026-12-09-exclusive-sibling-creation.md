@@ -9,6 +9,8 @@ tags: [architecture, storage, concurrency]
 
 # Require exclusive sibling creation before shipping
 
+The [UUID sibling decision](2026-12-09-uuid-sibling-native-upload.md) supersedes the exact-name and exclusive-creation requirements below.
+
 ## Context
 
 Two GMs can convert the same WebP to the same sibling path. A live trial rejected one concurrent request and preserved the winner’s bytes. A source trace of Foundry 14.371 local User Data showed that the native upload checks existence and places the file in separate operations. [Storage evidence](../architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)

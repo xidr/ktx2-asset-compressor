@@ -8,7 +8,7 @@ tags: [architecture, review, file-picker, ktx2]
 
 # WebP conversion design review
 
-Reviewed `task/architecture-webp-conversion` at `1a192629c3a3acc1acb21f3d064f67be0e72644c`. Levels 1–3 follow the same tile from the GM’s picker action to the texture a player sees. All four diagrams rendered. The workflow distinguishes the observed native Foundry 14.371 behavior from the planned module behavior. The review at `4654a41` recorded the four findings below. All four architecture findings are closed. Storage integration remains blocked pending a verified exclusive writer.
+Reviewed `task/architecture-webp-conversion` at `1a192629c3a3acc1acb21f3d064f67be0e72644c`. Levels 1–3 follow the same tile from the GM’s picker action to the texture a player sees. All four diagrams rendered. The workflow distinguishes the observed native Foundry 14.371 behavior from the planned module behavior. The review at `4654a41` recorded the four findings below. All four architecture findings are closed. At review time storage integration was blocked pending a verified exclusive writer. The later [UUID sibling decision](../decisions/2026-12-09-uuid-sibling-native-upload.md) changes that requirement.
 
 ## High · Exclusive sibling creation blocks storage integration
 
@@ -16,7 +16,7 @@ The ordinary local upload checks whether the destination exists and places the f
 
 **Close when** the delivery plan explicitly marks storage integration blocked pending evidence of a supported exclusive write for the exact sibling path, under GM permissions with module-only installation. Identify the investigation and the picker, preference, and encoder work that can proceed independently. If the required guarantee cannot be established, give the user the evidence and a question to take to the architect about which constraint can change. The user carries the agreed decision back to the planner.
 
-**Status · Closed for architecture.** The delivery plan blocks writer integration and the pilot, specifies the proof required, and separates the independent work. The maintainer owns any change to the storage or installation constraints. [Integration block, evidence and alternatives](architecture-delivery-plan.md#storage-integration-is-blocked)
+**Status · Closed for architecture.** At closure, the delivery plan blocked writer integration and the pilot, specified the proof required, and separated the independent work. The maintainer owns any change to the storage or installation constraints. [Integration block, evidence and alternatives](architecture-delivery-plan.md#storage-integration-is-blocked)
 
 ## Medium · Level 4 needs a trace inside one component
 

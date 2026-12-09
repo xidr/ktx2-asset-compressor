@@ -26,7 +26,7 @@ The module currently ships its manifest and language files. The [first conversio
 
 The [dialog close decision](../decisions/2026-12-09-closing-a-running-conversion.md) defines cancellation during encoding and completion after upload dispatch. The [field-lifetime decision](../decisions/2026-12-09-conversion-field-lifetime.md) records how standalone pickers and closed tile forms behave.
 
-The [encoder and preference decision](../decisions/2026-12-09-conversion-options.md) defines first-use and restored values. The [current installation decision](../decisions/2026-12-09-restore-module-only-installation.md) restores module-only delivery and withdraws the deployment option in the [previous writer decision](../decisions/2026-12-09-operator-installed-sibling-writer.md). The [exclusive creation decision](../decisions/2026-12-09-exclusive-sibling-creation.md) defines the exact sibling and collision guarantees.
+The [encoder and preference decision](../decisions/2026-12-09-conversion-options.md) defines first-use and restored values. The [current installation decision](../decisions/2026-12-09-restore-module-only-installation.md) restores module-only delivery and withdraws the deployment option in the [previous writer decision](../decisions/2026-12-09-operator-installed-sibling-writer.md). The [UUID sibling decision](../decisions/2026-12-09-uuid-sibling-native-upload.md) supersedes the [earlier exact-name and exclusive-creation requirements](../decisions/2026-12-09-exclusive-sibling-creation.md). It approves native upload to a previewed random sibling and accepts the residual collision risk.
 
 ## Diagrams
 
@@ -43,4 +43,4 @@ Native Foundry observations are recorded below. The module acceptance checks awa
 | Task or behavior | Status and revision | Entry points and owner | Evidence and gaps |
 |---|---|---|---|
 | Fill a tile texture field and save | Native source trace, Foundry 14.371 | Tile appearance form, native file input and document sheet | [Tile entry point and earlier manual GM/player observations](diagrams/03-workflows/convert-one-webp.md#native-tile-entry-point). Automatic module selection awaits implementation. |
-| Create a local sibling under contention | Native source trace, Foundry 14.371 | Foundry upload and local User Data storage | [Storage assessment](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition). [Writer integration is blocked](architecture-delivery-plan.md#storage-integration-is-blocked) pending a supported exclusive operation. |
+| Create a local sibling under contention | Native source trace, Foundry 14.371 | Foundry upload and local User Data storage | [Storage assessment](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition). [Native upload integration](architecture-delivery-plan.md#native-upload-integration) can proceed with the approved UUID contract. |

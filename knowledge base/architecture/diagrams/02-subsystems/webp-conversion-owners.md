@@ -17,10 +17,10 @@ flowchart TD
     Prefs -->|User options| Job
     Job -->|Static WebP candidate bytes and encoding options| Worker[Encoder worker]
     Worker -->|Progress, KTX2 bytes or failure| Job
-    Job -->|Request sibling path for preview, then creation on Convert| Upload[Upload adapter]
+    Job -->|Request UUID sibling for preview, then upload on Convert| Upload[Upload adapter]
     Upload -->|Destination preview, then saved path and size or failure| Job
-    Upload -->|Send captured destination and bytes as GM| Writer[Qualified host writer]
-    Writer -->|Authorize and atomically create if absent| Data[Local User Data]
+    Upload -->|Send captured destination and bytes as GM| Writer[Native Foundry FilePicker upload]
+    Writer -->|Check permission and name before placement| Data[Local User Data]
     Job -->|After upload, refresh and optionally apply saved path| Picker
     Picker -->|Field and listing outcomes| Job
 ```

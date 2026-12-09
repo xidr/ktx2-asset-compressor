@@ -11,6 +11,8 @@ tags: [architecture, storage, permissions, concurrency]
 
 The maintainer withdrew the host-installation option on 2026-12-09 and requires module-only installation. The decision below records the earlier rationale. [Current delivery plan](../architecture/architecture-delivery-plan.md#storage-integration-is-blocked)
 
+The [UUID sibling decision](2026-12-09-uuid-sibling-native-upload.md) supersedes the exact-name and exclusive-creation requirements below.
+
 ## Context
 
 The GM wants to convert a WebP from its native picker row and use the exact sibling on a tile. Batch 5 and its independent review at `1cee36b` found that Foundry 14.371 checks the destination before placing the file. The trial with one rejected upload cannot establish exclusivity at placement. [Storage evidence](../architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)

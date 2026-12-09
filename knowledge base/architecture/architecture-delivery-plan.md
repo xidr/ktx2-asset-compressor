@@ -13,17 +13,21 @@ The first caller is an existing tile’s native texture picker on Foundry 14.371
 | Order | Work and dependencies | Evidence the planner needs |
 |---|---|---|
 | 1 | Use the reviewed picker, preferences, worker and dialog from batches 1–4. Batch 5 ruled out ordinary native upload as the exclusive writer. | Browser fixtures verified the conversion job with simulated storage. [Feature evidence](../features/convert-a-webp-from-the-file-picker.md#implementation-and-evidence) |
-| 2 | Settle the automatic save contract for installation through Foundry’s module manager alone. | Identify a supported storage operation with the required guarantees, or record the maintainer’s decision on naming and collision behavior. |
-| 3 | Integrate the accepted module-only path through the dialog and verify it on 14.371 local User Data. | Exercise normal GM permissions, concurrent saves, source preservation, cancellation, ambiguous replies and original-field selection. |
+| 2 | Replace the fixed sibling preview with one fresh UUID per conversion. Wire its captured destination to native FilePicker upload under the signed-in GM. | The preview, dispatched file and acknowledged path identify one KTX2 in the source folder, including escaped filenames. |
+| 3 | Verify the module-only path through the tile picker on 14.371 local User Data. | Exercise normal GM permissions, concurrent distinct outputs, occupied generated names, cancellation, ambiguous replies and original-field selection. |
 | 4 | After integrated checks pass, run the tile pilot on the operator-designated world, system and URL. | Record the deployed module revision and Foundry build. Use isolated GM/player sessions to verify field use, normal save or dismissal, reload, rendering and GM-only controls. |
 
-## Storage integration is blocked
+## Native upload integration
 
-The maintainer requires the entire feature to work by installing and enabling the Foundry module alone. The operator-installed candidate was reviewed offline and its deployment was withdrawn. The module already owns the picker row, options, encoding and reporting. Production **Convert** stays disabled while the automatic save contract is unresolved. [Previous host-writer decision](../decisions/2026-12-09-operator-installed-sibling-writer.md)
+Storage integration can start under the [accepted UUID sibling decision](../decisions/2026-12-09-uuid-sibling-native-upload.md). At `a38a126`, the production row opens the dialog without an upload adapter, so Convert is disabled. The [picker entry point](../../scripts/main.mjs) opens the [conversion dialog](../../scripts/conversion-dialog.mjs). Supply the native adapter there, replace the fixed filename in the dialog’s destination with the captured UUID filename, and enable Convert for an eligible GM when the adapter is available. The module alone supplies the workflow.
 
-Foundry 14.371’s native upload checks whether the name exists and places the file in a later operation. Two requests can both see an unused name. The observed collision rejection did not establish that an existing or winning file always survives. [Native storage evidence](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
+Use the [native upload checks](diagrams/03-workflows/convert-one-webp.md#native-upload-checks) as the integration gate. The live GM/player tile pilot follows passing integrated checks and operator designation of the world, system and URL. The host candidate and its offline results below belong to the withdrawn deployment option.
 
-The architect and maintainer must decide whether to retain exact sibling naming and guaranteed protection against replacement, or accept a different output contract. One proposal is to preview a fresh unique name in the same folder and upload through Foundry. This changes the filename and provides probabilistic collision avoidance. Prior acceptance criteria apply until a successor decision records any change. [Automatic writer checks](diagrams/03-workflows/convert-one-webp.md#automatic-writer-checks)
+<a id="storage-integration-is-blocked"></a>
+
+## Historical gate for exact sibling creation
+
+This was the gate for the previous exact-name design. The [UUID decision](../decisions/2026-12-09-uuid-sibling-native-upload.md) retires that gate. The following observations preserve the evidence for the earlier design.
 
 ### Writer qualification observations on 2026-12-09
 
@@ -59,7 +63,6 @@ The browser worker encoded a 64 × 32 WebP with opaque, semitransparent and tran
 
 ## Open questions for the roadmap planner
 
-1. Which output naming and collision guarantees will the module-only release provide on Foundry 14.371 local User Data?
-2. Which world, host system and server URL will the operator designate for the isolated GM and player checks after integration passes?
+Which world, host system and server URL will the operator designate for the isolated GM and player checks after integration passes?
 
 [Accepted ownership](component-boundaries.md) · [Architecture index](_overview.md)

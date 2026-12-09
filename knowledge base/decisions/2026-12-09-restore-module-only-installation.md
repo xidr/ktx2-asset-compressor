@@ -1,7 +1,9 @@
 ---
 title: Require module-only installation for WebP conversion
 date: 2026-12-09
-status: accepted
+status: replaced in part
+replaced_by: "2026-12-09-uuid-sibling-native-upload.md"
+replaced_part: "The pending exact-name and exclusive-creation conditions. Module-only installation still applies."
 tags: [architecture, storage, deployment]
 ---
 

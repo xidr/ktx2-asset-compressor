@@ -8,9 +8,9 @@ tags: [architecture, workflow, file-picker, ktx2]
 
 # Convert one WebP to KTX2
 
-**Accepted workflow.** An existing tile references `maps/inn.webp` in writable User Data. The GM wants to create `maps/inn.ktx2` and use it on that tile. The dialog owns the conversion and the picker owns the original field. [Level 2 owners](../02-subsystems/webp-conversion-owners.md) · [Feature requirements](../../../features/convert-a-webp-from-the-file-picker.md)
+**Accepted workflow.** An existing tile references `maps/inn.webp` in writable User Data. The GM wants to preview and create a fresh `maps/inn-<uuid>.ktx2` and use it on that tile. The dialog owns the conversion and the picker owns the original field. [Level 2 owners](../02-subsystems/webp-conversion-owners.md) · [Feature requirements](../../../features/convert-a-webp-from-the-file-picker.md)
 
-The sequence below records the previous host-writer design. The maintainer requires module-only installation. The automatic storage step is open and the remaining dialog and picker checks still apply. [Current delivery plan](../../architecture-delivery-plan.md#storage-integration-is-blocked)
+Each dialog generates its UUID when preparing the preview. In this sequence, UUID represents the full value shown to the GM. [Native upload integration](../../architecture-delivery-plan.md#native-upload-integration)
 
 ```mermaid
 sequenceDiagram
@@ -19,13 +19,13 @@ sequenceDiagram
     participant Dialog as Conversion dialog and job
     participant Worker as Encoder worker
     participant Upload as Upload adapter
-    participant Writer as Qualified host writer
+    participant Writer as Foundry native FilePicker upload
     participant Data as Foundry User Data
     participant Tile as Tile sheet
     GM->>Picker: Click Convert to KTX2 on the inn.webp row
     Picker->>Dialog: Exact path, directory and original field binding
-    Dialog->>Upload: Derive sibling path for preview
-    Upload-->>Dialog: maps/inn.ktx2
+    Dialog->>Upload: Generate and capture one UUID sibling for preview
+    Upload-->>Dialog: maps/inn-UUID.ktx2
     Dialog-->>GM: Show paths and remembered options
     GM->>Dialog: Press Convert
     Dialog->>Data: Read original WebP
@@ -33,12 +33,12 @@ sequenceDiagram
     Dialog->>Worker: Validate, decode and encode with captured options
     Worker-->>Dialog: Encoded KTX2 bytes
     Dialog->>Upload: Create the previewed sibling
-    Upload->>Writer: Request exact sibling as GM
-    Writer->>Writer: Check Foundry authority and local destination
+    Upload->>Writer: Submit previewed filename and bytes as GM
+    Writer->>Writer: Check upload permission and local destination
     opt Authorized
-        Writer->>Data: Atomically publish complete sibling if absent
+        Writer->>Data: Check for occupied name, then place file
     end
-    alt Creation confirmed
+    alt Native success reply matches preview
         Writer-->>Upload: Confirmed exact path
         Upload-->>Dialog: Confirmed path and uploaded byte count
         Dialog->>Picker: Refresh relevant listing and request optional selection
@@ -73,7 +73,7 @@ Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture chan
 | The GM changes an option and closes the dialog before pressing **Convert** | Remember the edit. The file, field and tile retain their prior state. **Restore defaults** also takes effect immediately. |
 | The conversion is running | Show reading, encoding and upload stages. Use measured progress when available and an indeterminate bar otherwise. A second press in this dialog cannot start another job. Browsing elsewhere cannot change the captured source or destination. |
 | Reading fails, the worker detects animation, or encoding fails | Stop before upload and show the stage and reason. Preserve the WebP, any existing KTX2 and the field. |
-| The sibling exists or two GMs target the same unused name | Preserve the existing or winning file. A rejected request reports a collision and never selects the other request’s file. Shipping requires a verified storage-side create-if-absent operation. The module-only storage step is unresolved. |
+| Two GMs convert the same WebP | Each dialog previews its own UUID path. With distinct names both uploads can succeed. If a generated name is already occupied at the native check, the request fails. A rare same-name race can replace bytes after both requests pass that check. |
 | Upload succeeds with field use cleared | Refresh the relevant listing and report the saved path and actual size. The tile field retains its previous value. |
 | The picker was opened without an identifiable field | Disable the field option, explain that the picker has no target field, retain its remembered value and allow file creation. |
 | The original field closes during conversion, or selection or listing refresh fails after upload | Keep the successful file result and report the specific follow-up issue. Show the saved path and size. Do not retry the upload or redirect the selection to another form. |
@@ -94,29 +94,30 @@ Live acceptance of the module is pending. The [feature record](../../../features
 | GM converts a transparent static WebP | The refreshed picker lists both files. The reported path and byte count match the saved KTX2. Existing tiles still reference their original images. |
 | GM converts with the field option checked, saves the tile, then a player reopens the scene | The tile stores the saved KTX2 path. Both clients see the expected dimensions, orientation and transparency. The player can use the scene and has no conversion action. |
 | GM converts with the field option cleared | The KTX2 is available in User Data and the tile field retains its previous value. |
-| The sibling filename already exists, including two conversions targeting the same name | Preserve the existing file. Report the collision. Verify the supported upload path can enforce this before shipping in-place output. |
+| A plain sibling already exists | Compare the WebP and plain sibling hashes before and after the UUID upload. Both survive. The dialog reports the generated path. |
 | Input is animated or unreadable, encoding fails, or the directory is read-only | Explain the failure. Preserve the source and existing destination files. A failed operation must never report success. |
 
-Also exercise the row button with a different row selected, double submission, closing before **Convert**, a standalone picker, closing the originating sheet while a second tile sheet is open, and dismissing the filled form without submitting. Check the visible outcomes above and verify the persisted tile path after reopening. For a concurrent trial, use different output bytes and verify that the downloaded sibling matches the successful request. Record this as an observation alongside the separate storage guarantee assessment.
+Also exercise the row button with a different row selected, double submission, closing before **Convert**, a standalone picker, closing the originating sheet while a second tile sheet is open, and dismissing the filled form without submitting. Check the visible outcomes above and verify the persisted tile path after reopening. Run the two-GM and forced-collision cases below with distinct payloads.
 
 Record the module revision, Foundry build, host system and observed result for each role. [Module smoke checklist](../../../how-to/check-a-foundry-module.md) · [Workflow index](_overview.md)
 
-### Automatic writer checks
+### Native upload checks
 
-Run the host checks on the target local backend, then repeat the file, dialog and field checks through the integrated tile picker. Compare the WebP hash before and after each case.
+Exercise the module through the original tile picker on 14.371 local User Data. Use deterministic UUIDs and controlled replies in fixtures for rare cases. Compare the source WebP and any pre-existing plain sibling by hash before and after each case.
 
 | Case | Expected result |
 |---|---|
-| Writer absent or unqualified | Convert is disabled. Clicking or submitting the dialog dispatches zero uploads. |
-| Check authority at the writer | A signed-in ordinary GM with upload permission can create the exact sibling in a permitted local folder. Missing session, disallowed role, missing upload authority or a destination outside the permitted sibling scope is rejected at the host. Verify zero file changes for each denial. |
-| Occupied sibling | Record its hash before conversion. The GM sees a collision, the hash survives and the field retains its value. |
-| Two GMs, same unused sibling, distinct valid KTX2 payloads | With both replies delivered, exactly one request confirms creation and the other reports a collision. Download the sibling and compare it with the winner’s payload. Only the winning request may apply its confirmed path to its original live field. |
-| Creation succeeds but its reply is lost, ambiguous or identifies another path | Exactly one upload is dispatched. The dialog reports **Creation unconfirmed**, preserves the field and issues zero retries, even if a later listing shows the name. |
-| Close before or after dispatch | Before dispatch expect cancellation and zero uploads even after a late encoder reply. After dispatch keep the dialog open through the final report. On exact-path confirmation refresh the listing and independently apply the path only if requested and the original binding is live. Only the GM’s normal parent-form save persists the reference. |
+| Open two conversions on one row | Each previews a fresh full UUID path in the captured directory. Editing options, rerendering or browsing elsewhere preserves the displayed destination for that run. Use mixed-case WebP and encoded spaces. Compare the preview, submitted filename and canonical returned path. |
+| Eligible GM and permitted folder | With only the module installed, one submit sends one native upload. Check downloaded bytes and reported size. With the adapter unavailable, Convert and form submission send zero uploads. Players have no row action. Exercise denied upload permission or a read-only destination and verify zero file changes or field updates. |
+| Two GMs, same WebP, distinct UUIDs and KTX2 payloads | Both can succeed. Compare each downloaded output with its own payload. Each dialog reports its own path and size. Only the matching confirmation may reach that GM’s original live field. |
+| Pre-occupy the generated name before upload | Native rejection leaves the occupied bytes and field intact. Report the available reason. Count one request, zero retries and zero alternate names. |
+| Force the same UUID in both jobs and model both passing the native existence check | Permit two matching acknowledgements for the same path. Each may apply that path to its own live field. One payload can replace the other. Record both replies and the final bytes without requiring a single winner response or claiming preservation. |
+| Rejection, lost reply after placement, empty reply or wrong returned path | A known rejection reports the available reason. An uncertain reply reports **Creation unconfirmed**, even if the name appears in a later listing. In each case the field stays untouched and there are zero retries. |
+| Optional field and normal save | On matching confirmation, refresh the relevant listing and independently apply the path if requested and the original field, form and picker still match. Exercise refresh failure, standalone picker and original tile closed with another open. Save and dismiss in separate checks, then reopen the tile to verify persistence. |
 
 ### Closing a running dialog
 
-Use a controllable worker and upload adapter to exercise both sides of dispatch. Keep field use checked and the original tile open unless the case says otherwise. Repeat the file and field checks with the verified storage operation before the pilot.
+Use a controllable worker and upload adapter to exercise both sides of dispatch. Keep field use checked and the original tile open unless the case says otherwise. Repeat the file and field checks with the integrated native upload before the pilot.
 
 | GM action and timing | File, field and visible result |
 |---|---|
@@ -125,6 +126,10 @@ Use a controllable worker and upload adapter to exercise both sides of dispatch.
 | Repeat confirmed creation with field use cleared, or with the original tile closed while another is open | Both files survive. With field use cleared, the original field keeps its value. With the original tile closed, the other tile stays untouched and the report identifies the unavailable field. In both cases the dialog reports the saved path and size. |
 | Try to close during upload, then return a collision or lose the reply | The dialog stays open until it reports the outcome and releases resources. On collision the existing sibling bytes survive and the GM sees the rejection. For a lost reply, simulate a completed write with no confirmation. The GM sees “creation unconfirmed.” In both cases the original WebP and field retain their values and no automatic retry occurs. |
 | Race close against the worker’s final reply | Exercise both orderings. Close first yields one cancellation and zero uploads. Dispatch first yields one upload and its final report. Each run produces exactly one terminal outcome. |
+
+### Automatic writer checks
+
+The withdrawn host design required an authorized GM, an occupied file surviving intact and exactly one successful creation for two concurrent payloads at the same path. Its offline results are recorded in the [host qualification observations](../../architecture-delivery-plan.md#writer-qualification-observations-on-2026-12-09). The module release uses the [native upload checks](#native-upload-checks).
 
 ## Native Foundry checks on 2026-12-08
 
