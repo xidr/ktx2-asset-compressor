@@ -13,18 +13,17 @@ The first caller is an existing tile’s native texture picker on Foundry 14.371
 | Order | Work and dependencies | Evidence the planner needs |
 |---|---|---|
 | 1 | Use the reviewed picker, preferences, worker and dialog from batches 1–4. Batch 5 ruled out ordinary native upload as the exclusive writer. | Browser fixtures verified the conversion job with simulated storage. [Feature evidence](../features/convert-a-webp-from-the-file-picker.md#implementation-and-evidence) |
-| 2 | Qualify an operator-installed writer on 14.371 local User Data. Identify its installation, version, session/permission integration, and final storage operation. | Record the authorization and exclusive-publication evidence below. |
-| 3 | After qualification, integrate that writer with the dialog’s upload adapter. Keep Convert disabled wherever the qualified writer is unavailable. | Pass the [automatic writer checks](diagrams/03-workflows/convert-one-webp.md#automatic-writer-checks) and [dialog close checks](diagrams/03-workflows/convert-one-webp.md#closing-a-running-dialog) through the integrated path. |
-| 4 | After integration passes, run the tile pilot on the operator-designated world, system and server URL with the module and qualified writer installed. | Record module and writer revisions, backend and Foundry build. Use isolated GM/player sessions to verify field use, normal save or dismissal, reload, rendering and GM-only controls. |
+| 2 | Settle the automatic save contract for installation through Foundry’s module manager alone. | Identify a supported storage operation with the required guarantees, or record the maintainer’s decision on naming and collision behavior. |
+| 3 | Integrate the accepted module-only path through the dialog and verify it on 14.371 local User Data. | Exercise normal GM permissions, concurrent saves, source preservation, cancellation, ambiguous replies and original-field selection. |
+| 4 | After integrated checks pass, run the tile pilot on the operator-designated world, system and URL. | Record the deployed module revision and Foundry build. Use isolated GM/player sessions to verify field use, normal save or dismissal, reload, rendering and GM-only controls. |
 
 ## Storage integration is blocked
 
-**Writer qualification started.** The maintainer approved additional host setup. Production Convert stays disabled pending verification of both requirements on the actual writer and local backend. [Accepted writer decision](../decisions/2026-12-09-operator-installed-sibling-writer.md) · [Native storage evidence](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
+The maintainer requires the entire feature to work by installing and enabling the Foundry module alone. The operator-installed candidate was reviewed offline and its deployment was withdrawn. The module already owns the picker row, options, encoding and reporting. Production **Convert** stays disabled while the automatic save contract is unresolved. [Previous host-writer decision](../decisions/2026-12-09-operator-installed-sibling-writer.md)
 
-- **Authority at the host.** Trace the write to the authenticated world session, GM role, Foundry’s `FILES_UPLOAD` permission and permitted local directory. Verify the writer constrains the resolved destination to the exact KTX2 sibling of the source. Demonstrate success as an ordinary authorized GM and denial without a write for missing session, disallowed role, missing upload authority or disallowed destination.
-- **Exclusivity at publication.** Identify the final storage operation, its documented guarantees and its implementation on the target filesystem. It must publish complete bytes only at an absent name and preserve an occupied name under contention. Verify source and destination hashes for an occupied sibling, and one confirmed winner with matching bytes from two GMs sending distinct payloads to one unused name. The earlier native collision trials supply observations only.
+Foundry 14.371’s native upload checks whether the name exists and places the file in a later operation. Two requests can both see an unused name. The observed collision rejection did not establish that an existing or winning file always survives. [Native storage evidence](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
 
-**Pilot entry.** Require the qualified writer, passing integrated checks for cancellation, rejection, confirmation, lost replies and field lifetime, and a designated 14.371 environment. Qualification or simulated upload tests alone do not enable the pilot.
+The architect and maintainer must decide whether to retain exact sibling naming and guaranteed protection against replacement, or accept a different output contract. One proposal is to preview a fresh unique name in the same folder and upload through Foundry. This changes the filename and provides probabilistic collision avoidance. Prior acceptance criteria apply until a successor decision records any change. [Automatic writer checks](diagrams/03-workflows/convert-one-webp.md#automatic-writer-checks)
 
 ### Writer qualification observations on 2026-12-09
 
@@ -38,7 +37,7 @@ The operator designated the GURPS test instance for writer qualification. Its in
 | Release two local callers together at a barrier with the sibling absent | One link succeeded and one returned `EEXIST`. Reading the sibling returned the winning 427 ETC1S bytes, SHA-256 `3bbb4104a89c917f12a44703f49d4434856afe972a5824d0c323696c50a66c46`. |
 | Compare the source after each case | WebP SHA-256 remained `64eb8d6c9a5869b66e2a8529d308f967b4520891b86d99c4088024555bedd7e7`. |
 
-This trial exercised a candidate final filesystem operation directly. Qualification still requires tracing the installed writer from the authenticated world session through permission and destination checks to its actual publication operation. The authorized GM, denial-with-zero-changes and two-GM cases remain pending. [Automatic writer checks](diagrams/03-workflows/convert-one-webp.md#automatic-writer-checks)
+This trial exercised a candidate final filesystem operation directly. Qualification would have required tracing the installed writer from the authenticated world session through permission and destination checks to its actual publication operation. This filesystem trial did not exercise live GM sessions. [Automatic writer checks](diagrams/03-workflows/convert-one-webp.md#automatic-writer-checks)
 
 **Candidate checks before installation.** The [host writer](../../host-writer/README.md) mounts a route on Foundry’s own Express app. It checks the world session, current GM status, `FILES_UPLOAD` and the operator’s permitted asset directory before accepting bytes and again before publication. On Linux the helper stages the complete KTX2 in an unnamed file and creates its final directory entry with a hard link. The browser module has no connection to the candidate.
 
@@ -48,9 +47,9 @@ All 72 offline tests passed for writer candidate `2a9a5b9`. The 21 writer checks
 
 ### Live qualification preparation
 
-The operator approved installing writer `2a9a5b9` and restarting `foundry-dev.service`. The running status endpoint confirmed Foundry 14.371, world `gurps-4e-x-test` and system `gurps-4e-x`. The module checkout served by Foundry was `ca76430`. The service account could not create the administrator-owned install directory because sudo required a password. The installation and restart are pending.
+The operator approved installing writer `2a9a5b9` and restarting `foundry-dev.service`. The running status endpoint confirmed Foundry 14.371, world `gurps-4e-x-test` and system `gurps-4e-x`. The module checkout served by Foundry was `ca76430`. The service account could not create the administrator-owned install directory because sudo required a password. The maintainer subsequently required module-only installation and the host rollout stopped before installation or restart.
 
-Disposable fixtures are under `worlds/gurps-4e-x-test/assets/ktx2-writer-qualification-2a9a5b9/`. The writer’s configured scope will be `permitted/` within that directory. Before qualification, `permitted/Collision.WebP` had no KTX2 sibling. The source WebPs had SHA-256 `27a4deb43d3987b104f570fd731ab534d688a4c4efc29931e675f84f74b4030a`. The existing `permitted/Occupied.ktx2` had SHA-256 `47d45febdeaa678147e25ed62ab5ed022dc687dbccd413b7b7b053fe8223bbbf`. The scope-denial fixture is `outside/Scope.webp`. Live permission, occupied-name and two-GM collision results are pending.
+Disposable fixtures are under `worlds/gurps-4e-x-test/assets/ktx2-writer-qualification-2a9a5b9/`. The proposed writer scope was `permitted/` within that directory. Before qualification, `permitted/Collision.WebP` had no KTX2 sibling. The source WebPs had SHA-256 `27a4deb43d3987b104f570fd731ab534d688a4c4efc29931e675f84f74b4030a`. The existing `permitted/Occupied.ktx2` had SHA-256 `47d45febdeaa678147e25ed62ab5ed022dc687dbccd413b7b7b053fe8223bbbf`. The scope-denial fixture is `outside/Scope.webp`. Live checks against the host candidate were not run.
 
 ## Bundled encoder qualification
 
@@ -60,7 +59,7 @@ The browser worker encoded a 64 × 32 WebP with opaque, semitransparent and tran
 
 ## Open questions for the roadmap planner
 
-1. Which writer version, session integration and local filesystem will the operator support, and what evidence qualifies that combination?
+1. Which output naming and collision guarantees will the module-only release provide on Foundry 14.371 local User Data?
 2. Which world, host system and server URL will the operator designate for the isolated GM and player checks after integration passes?
 
 [Accepted ownership](component-boundaries.md) · [Architecture index](_overview.md)

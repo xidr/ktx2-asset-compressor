@@ -1,11 +1,15 @@
 ---
 title: Allow an operator-installed writer for exact KTX2 siblings
 date: 2026-12-09
-status: accepted
+status: replaced in part
+replaced_by: "2026-12-09-restore-module-only-installation.md"
+replaced_part: "Permission to install a separate host writer"
 tags: [architecture, storage, permissions, concurrency]
 ---
 
 # Allow an operator-installed writer for exact KTX2 siblings
+
+The maintainer withdrew the host-installation option on 2026-12-09 and requires module-only installation. The decision below records the earlier rationale. [Current delivery plan](../architecture/architecture-delivery-plan.md#storage-integration-is-blocked)
 
 ## Context
 

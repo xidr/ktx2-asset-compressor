@@ -11,7 +11,7 @@ source: Maintainer discussion and live Foundry checks, December 2026
 
 ## Request
 
-A GM can convert one static WebP in a writable Foundry User Data folder to a sibling KTX2. The standalone module bundles the Basis Universal WebAssembly encoder and runs conversion in the GM’s browser. The operator may install a qualified host-side writer alongside the module for automatic sibling creation.
+A GM can convert one static WebP in a writable Foundry User Data folder to a sibling KTX2. The standalone module bundles the Basis Universal WebAssembly encoder and runs conversion in the GM’s browser. Installing and enabling the Foundry module alone must provide the full workflow.
 
 ## Agreed behavior and acceptance checks
 
@@ -30,7 +30,7 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 
 ## Shipping condition
 
-Keep Convert disabled until an available operator-installed writer is verified to enforce normal GM upload permissions and atomically create the exact sibling only if absent. The live pilot also requires the integrated workflow to pass its acceptance checks. [Delivery dependencies](../architecture/architecture-delivery-plan.md#storage-integration-is-blocked) The native 14.371 local upload separates the existence check and write. One concurrent trial rejected a collision. [Storage assessment](../architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
+Keep Convert disabled pending a verified module-only save path. The current contract requires normal GM upload permissions and atomic creation of the exact absent sibling. Any change to naming or collision guarantees needs a recorded architecture decision. The live pilot also requires the integrated workflow to pass its acceptance checks. [Delivery dependencies](../architecture/architecture-delivery-plan.md#storage-integration-is-blocked) The native 14.371 local upload separates the existence check and write. One concurrent trial rejected a collision. [Storage assessment](../architecture/diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition)
 
 ## Implementation and evidence
 

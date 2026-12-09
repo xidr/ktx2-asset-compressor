@@ -10,6 +10,8 @@ tags: [architecture, workflow, file-picker, ktx2]
 
 **Accepted workflow.** An existing tile references `maps/inn.webp` in writable User Data. The GM wants to create `maps/inn.ktx2` and use it on that tile. The dialog owns the conversion and the picker owns the original field. [Level 2 owners](../02-subsystems/webp-conversion-owners.md) · [Feature requirements](../../../features/convert-a-webp-from-the-file-picker.md)
 
+The sequence below records the previous host-writer design. The maintainer requires module-only installation. The automatic storage step is open and the remaining dialog and picker checks still apply. [Current delivery plan](../../architecture-delivery-plan.md#storage-integration-is-blocked)
+
 ```mermaid
 sequenceDiagram
     actor GM
@@ -71,7 +73,7 @@ Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture chan
 | The GM changes an option and closes the dialog before pressing **Convert** | Remember the edit. The file, field and tile retain their prior state. **Restore defaults** also takes effect immediately. |
 | The conversion is running | Show reading, encoding and upload stages. Use measured progress when available and an indeterminate bar otherwise. A second press in this dialog cannot start another job. Browsing elsewhere cannot change the captured source or destination. |
 | Reading fails, the worker detects animation, or encoding fails | Stop before upload and show the stage and reason. Preserve the WebP, any existing KTX2 and the field. |
-| The sibling exists or two GMs target the same unused name | Preserve the existing or winning file. A rejected request reports a collision and never selects the other request’s file. Shipping requires a verified storage-side create-if-absent operation. The operator-installed writer still requires qualification. |
+| The sibling exists or two GMs target the same unused name | Preserve the existing or winning file. A rejected request reports a collision and never selects the other request’s file. Shipping requires a verified storage-side create-if-absent operation. The module-only storage step is unresolved. |
 | Upload succeeds with field use cleared | Refresh the relevant listing and report the saved path and actual size. The tile field retains its previous value. |
 | The picker was opened without an identifiable field | Disable the field option, explain that the picker has no target field, retain its remembered value and allow file creation. |
 | The original field closes during conversion, or selection or listing refresh fails after upload | Keep the successful file result and report the specific follow-up issue. Show the saved path and size. Do not retry the upload or redirect the selection to another form. |
