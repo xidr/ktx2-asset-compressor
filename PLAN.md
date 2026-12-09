@@ -12,3 +12,9 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 6. **Live pilot.** Blocked on verified storage integration and operator designation of world, system and server URL for 14.371. Use isolated GM and player sessions and record the deployed commit, role, action, expectation and observation. Save and dismiss the edited tile in separate runs. Reopen the scene and verify the persisted path, dimensions, orientation and transparency, player rendering and GM-only control.
 
 The planner commits tested changes and requests a fresh review for each batch. Run applicable metadata, locale, targeted behavior and full suite checks. Record gaps separately from observations. Only batch 1 is approved for implementation.
+
+## Batch 1 evidence
+
+Tested commit `b452107` on Foundry 14.371-shaped browser fixtures. All ten Chromium tests passed, including native keyboard activation, click and drag behavior, rerenders, picker identity with two tile sheets, English and Russian labels, and Dynamic Token Mask hit targets. Manifest paths and language keys, JavaScript syntax, whitespace and knowledge checks passed. An independent fixture rendered all four installed native picker body templates. No module deployment or live acceptance run took place.
+
+Independent review of `a9abab1..b452107` found one outstanding field-binding issue. Open a tile's picker, move the still-open tile sheet into a detached window, then activate the WebP row. In the reviewer's Chromium reproduction the original field was still connected and associated with the picker, but the adapter returned no binding after the move. Proposed correction awaiting maintainer approval: retain the original binding from the first picker render, revalidate its field/form/picker on activation, and cover a moved tile A while tile B remains open.
