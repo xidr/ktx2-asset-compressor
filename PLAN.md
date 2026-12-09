@@ -18,10 +18,10 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 - [x] Default to **Smaller file** (ETC1S) with mipmaps and field use checked. Offer **Higher detail** (UASTC) and allow mipmaps to be cleared with either preset.
 - [x] Persist each edit in order per GM per world. Close before Convert, reopen, restore defaults and reopen again. Check two GMs in one world, one GM across worlds, and a visible error if a preference write fails. A standalone picker disables field use with a reason and preserves the saved choice. [Batch 2 evidence](#batch-2-evidence)
 
-### 3. Bundled worker
+### 3. Bundled worker · reviewed
 
-- [ ] Qualify Basis Universal `v2_50` (`9bebe16`) as the candidate pin. Inspect ETC1S and UASTC with mipmaps on and off. Verify dimensions, orientation and transparency with an asymmetric fixture. Expect lower-resolution levels with mipmaps on and only the base level with them off.
-- [ ] Bundle the verified JS/WASM pair and notices. Run encoding in a worker in the GM’s browser. Validate the WebP container and reject animation before decoding.
+- [x] Pin Basis Universal `v2_50` (`9bebe16`). Inspect ETC1S and UASTC with mipmaps on and off. Verify dimensions, orientation and transparency with an asymmetric fixture. Expect lower-resolution levels with mipmaps on and only the base level with them off. [Batch 3 evidence](#batch-3-evidence)
+- [x] Bundle the verified JS/WASM pair and notices. Run encoding in a worker in the GM’s browser. Validate the WebP container and reject animation before decoding.
 
 ### 4. Dialog job and picker follow-up with simulated storage
 
@@ -60,3 +60,11 @@ All 16 Chromium fixture tests passed at `134ed54`. They exercised both locales, 
 Independent review of `de2f4f9..134ed54` found one issue. For a folder named `GM Assets`, the sibling preview showed `maps/GM%20Assets/Inn Yard.ktx2`. Foundry returns an encoded directory and a decoded row basename. The native picker decodes the directory for display. The reviewer also rerendered the dialog and observed the selected preset and one save per edit.
 
 The approved regression failed at `e9a306f`. At `50bb16d`, activating the picker row displayed `maps/GM Assets/%20/50% Keep.webp.ktx2` and preserved both the original source URL and the encoded picker target. The subfolder is literally named `%20`. A fresh reviewer reran all 16 Chromium fixture tests and reported no findings.
+
+## Batch 3 evidence
+
+All 25 Chromium tests passed at `873e29a`. The encoder tests covered both presets and mipmap settings, EXIF orientation, a one-pixel image, cancellation, invalid and animated inputs, oversized dimensions and encoder initialization failure. The JS, WASM and license files matched the pinned upstream revision. The worker checks the build’s 12,582,912-pixel limit before decoding.
+
+In an offline check, the installed Foundry 14.371 transcoder read all four worker outputs from the 64 × 32 fixture. Both presets produced one level with mipmaps off and seven with them on. The decoded samples retained orientation and transparency. The live GM/player pilot remains pending in batch 6. [Encoder qualification](knowledge%20base/architecture/architecture-delivery-plan.md#bundled-encoder-qualification)
+
+A fresh reviewer reported no findings for `3bb6a73..873e29a`. All nine encoder tests passed on independent rerun. The reviewer also encoded a 19 × 5 lossless WebP with partial transparency using both presets and verified five mip levels for each output.
