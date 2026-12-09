@@ -75,7 +75,7 @@ Closing during encoding cancels the job. Once upload starts, the dialog stays op
 
 ## Acceptance checks
 
-The module acceptance checks below await implementation. The native Foundry checks following the table cover upload and rendering.
+Live acceptance of the module is pending. The [feature record](../../../features/convert-a-webp-from-the-file-picker.md#implementation-and-evidence) distinguishes the worker and simulated-upload checks from the earlier native Foundry upload and rendering observations below.
 
 | Scenario | Expected result |
 |---|---|

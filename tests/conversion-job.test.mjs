@@ -1,0 +1,333 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {fixture} from "./picker-fixture.mjs";
+
+const directory = "maps/GM%20Assets/%2520";
+const filename = "tile:50% Keep.webp.ktx2";
+const output = directory + "/tile%3A50%25%20Keep.webp.ktx2";
+const source = "/foundry/" + directory + "/tile%3A50%25%20Keep.webp.WeBp";
+const open = page => page.locator('#picker [data-name="tile:50% Keep.webp.WeBp"] button').click();
+const convert = page => page.locator('dialog [data-action="convert"]').click();
+const status = page => page.getByRole("status");
+const waitForStage = (page, message) => page.waitForFunction(text =>
+  document.querySelector('[role="status"]')?.textContent.includes(text), message);
+
+async function jobFixture(t, {realWorker = false, bound = true, locale = "en", bytes, httpStatus = 200} = {}) {
+  const page = await fixture(t, {locale});
+  const generated = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 16;
+    canvas.height = 8;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "red";
+    context.fillRect(0, 0, 8, 8);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/webp"));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  const input = bytes ?? generated;
+  const reads = [];
+  await page.context().route("**/foundry/maps/**", async route => {
+    reads.push(route.request().url());
+    await route.fulfill({status: httpStatus, contentType: "image/webp", body: Buffer.from(input),
+      headers: {"content-length": String(input.length)}});
+  });
+  await page.evaluate(async ({realWorker, bound, input, directory, source}) => {
+    const {openConversionDialog} = await import("/scripts/conversion-dialog.mjs");
+    const {renderPicker} = await import("/scripts/file-picker.mjs");
+    const row = picker.element.querySelector('[data-name="An Inn.WeBp"]');
+    row.dataset.name = "tile:50% Keep.webp.WeBp";
+    row.dataset.path = source;
+    picker.target = directory;
+    picker.rendered = true;
+    window.files = new Map([[source, input]]);
+    window.uploads = [];
+    window.browses = [];
+    window.selections = [];
+    window.renders = 0;
+    window.terminated = 0;
+    fieldA.value = source;
+    fieldB.value = "other.webp";
+    window.persisted = source;
+    fieldA.form.addEventListener("submit", event => { event.preventDefault(); window.persisted = fieldA.value; });
+    if (!bound) fieldA.picker = undefined;
+    picker.callback = (path, app) => {
+      if (app !== fieldA.picker) throw Error("Wrong picker");
+      selections.push(path);
+      if (window.selectionError) throw Error("Field refused selection");
+      fieldA.value = path;
+    };
+    picker.constructor = {async browse(source, target, options) {
+      browses.push({source, target, options});
+      await window.listingGate;
+      if (window.listingError) throw Error("Listing failed");
+      return {target, files: [...files.keys()]};
+    }};
+    picker.render = async () => { window.renders++; render(); };
+    if (!realWorker) {
+      window.Worker = class {
+        postMessage({source, preset, mipmaps}) {
+          window.workerOptions = {preset, mipmaps};
+          window.workerPixels = source.byteLength;
+          // Even after terminate(), a deliberately late test reply can reach the old handler.
+          window.workerReply = () => this.onmessage({data: {bytes: Uint8Array.of(11, 22, 33).buffer}});
+          window.workerError = () => this.onmessage({data: {error: {stage: "encode", message: "Encoder failed"}}});
+        }
+        terminate() { window.terminated++; }
+      };
+    }
+    const services = {async createSibling(destination, buffer, progress) {
+      const bytes = Array.from(new Uint8Array(buffer));
+      uploads.push({destination, bytes});
+      window.uploadProgress = progress;
+      return new Promise((resolve, reject) => {
+        window.answer = kind => {
+          if (kind === "denied") return resolve({status: "rejected", reason: "Permission denied"});
+          if (files.has(destination.path)) return resolve({status: "rejected", reason: "File exists"});
+          files.set(destination.path, bytes);
+          if (kind === "lost") return reject(Error("Connection lost"));
+          if (kind === "mismatch") return resolve({status: "created", path: "other/" + destination.filename});
+          if (kind === "missing") return resolve();
+          resolve({status: "created", path: destination.path});
+        };
+      });
+    }};
+    window.render = () => renderPicker(picker, picker.element, context => openConversionDialog(context, services));
+    render();
+  }, {realWorker, bound, input, directory, source});
+  return {page, reads, input};
+}
+
+async function startDelayedUpload(page) {
+  await open(page);
+  await convert(page);
+  await page.waitForFunction(() => window.workerReply);
+  await page.evaluate(() => workerReply());
+  await page.waitForFunction(() => uploads.length === 1);
+}
+
+test("installed dialog explains the storage gate and cannot dispatch from the button or form", async t => {
+  const page = await fixture(t);
+  await page.locator('#picker [data-name="An Inn.WeBp"] button').click();
+  assert.ok(await page.getByRole("button", {name: "Convert", exact: true}).isDisabled());
+  assert.ok(await page.getByText("Conversion is unavailable until storage", {exact: false}).isVisible());
+  const requests = [];
+  page.on("request", req => requests.push(req.url()));
+  await page.evaluate(() => dialog.element.querySelector("form").requestSubmit());
+  assert.equal(await status(page).textContent(), "");
+  assert.deepEqual(requests, []);
+});
+
+test("normal Convert reads the captured URL and sends real KTX2 bytes once to the previewed destination", async t => {
+  const {page, reads, input} = await jobFixture(t, {realWorker: true});
+  await open(page);
+  assert.deepEqual(reads, []);
+  assert.equal(await page.locator('dd[data-path="sibling"]').textContent(), "maps/GM Assets/%20/" + filename);
+  await page.getByLabel("Preset").selectOption("uastc");
+  await page.getByLabel("Mipmaps").uncheck();
+  await convert(page);
+  await page.evaluate(() => dialog.element.querySelector("form").requestSubmit());
+  await page.waitForFunction(() => uploads.length === 1);
+  await page.evaluate(() => answer("created"));
+  await waitForStage(page, "Saved ");
+  const result = await page.evaluate(source => ({uploads, selections, browses, renders, persisted,
+    field: fieldA.value, source: files.get(source), output: files.get(uploads[0].destination.path), listing: picker.result.files}), source);
+  assert.equal(result.uploads.length, 1);
+  const [{destination, bytes}] = result.uploads;
+  assert.deepEqual(destination, {directory, source: "data", filename, path: output});
+  assert.equal(Buffer.from(bytes).subarray(1, 7).toString(), "KTX 20");
+  assert.equal(Buffer.from(bytes).readUInt32LE(40), 1); // levelCount
+  assert.deepEqual(result.output, bytes);
+  assert.deepEqual(result.source, input);
+  assert.deepEqual(result.listing, [source, output]);
+  assert.equal(result.field, output);
+  assert.deepEqual(result.selections, [output]);
+  assert.equal(result.persisted, source);
+  assert.equal(result.browses.length, 1);
+  assert.equal(result.renders, 1);
+  assert.deepEqual(reads, ["http://fixture.test" + source]);
+  assert.equal(await status(page).textContent(), `Saved ${output} (${bytes.length} bytes).`);
+  await page.evaluate(() => fieldA.form.requestSubmit());
+  assert.equal(await page.evaluate(() => persisted), output);
+});
+
+test("closing during encoding cancels once and a late worker reply cannot upload or select", async t => {
+  const {page, input} = await jobFixture(t);
+  await open(page);
+  await convert(page);
+  await page.waitForFunction(() => window.workerReply);
+  assert.equal(await status(page).textContent(), "Encoding KTX2");
+  assert.equal(await page.locator("progress").getAttribute("value"), null);
+  await page.keyboard.press("Escape");
+  await page.evaluate(async () => { workerReply(); await dialog.close(); });
+  assert.equal(await page.locator("dialog").count(), 0);
+  assert.deepEqual(await page.getByRole("alert").allTextContents(), ["Conversion canceled before upload."]);
+  assert.deepEqual(await page.evaluate(source => [terminated, uploads, selections, [...files], fieldA.value], source),
+    [1, [], [], [[source, input]], source]);
+});
+
+test("upload wins the close race and keeps the dialog open through picker follow-up", async t => {
+  const {page} = await jobFixture(t);
+  await startDelayedUpload(page);
+  assert.equal(await status(page).textContent(), "Uploading KTX2");
+  await page.evaluate(() => { uploadProgress(2, 4); dialog.render(); });
+  assert.equal(await page.locator("progress").getAttribute("value"), "0.5");
+  await page.getByRole("button", {name: "Close window"}).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  assert.equal(await status(page).textContent(), "Finishing upload");
+  await page.evaluate(() => {
+    window.listingGate = new Promise(resolve => { window.releaseListing = resolve; });
+    answer("created");
+  });
+  await page.waitForFunction(() => browses.length === 1);
+  await page.evaluate(() => dialog.close());
+  assert.equal(await status(page).textContent(), "Finishing upload");
+  await page.evaluate(() => releaseListing());
+  await waitForStage(page, "Saved ");
+  assert.equal(await page.locator("progress").isHidden(), true);
+  assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes).`);
+  assert.deepEqual(await page.evaluate(() => [terminated, uploads.length, selections, files.size]), [1, 1, [output], 2]);
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  assert.equal(await page.locator("dialog").count(), 0);
+});
+
+test("browsing during encoding preserves the request and original field while leaving the new directory open", async t => {
+  const {page} = await jobFixture(t);
+  await open(page);
+  await page.getByLabel("Preset").selectOption("uastc");
+  await convert(page);
+  await page.waitForFunction(() => window.workerReply);
+  await page.evaluate(() => {
+    picker.target = "tokens";
+    render();
+    dialog.element.querySelector("form").requestSubmit();
+    workerReply();
+  });
+  await page.waitForFunction(() => uploads.length === 1);
+  await page.evaluate(() => answer("created"));
+  await waitForStage(page, "Saved ");
+  assert.match(await status(page).textContent(), /original listing is unavailable/);
+  assert.deepEqual(await page.evaluate(() => [workerOptions, uploads.map(u => u.destination.path), browses, selections, picker.target]),
+    [{preset: "uastc", mipmaps: true}, [output], [], [output], "tokens"]);
+});
+
+for (const scenario of ["unchecked", "standalone", "closed tile", "replaced picker", "listing failure", "selection failure", "dismissed picker"]) {
+  test(`confirmed creation reports the picker outcome for ${scenario}`, async t => {
+    const {page} = await jobFixture(t, {bound: scenario !== "standalone"});
+    await open(page);
+    if (scenario === "unchecked") await page.getByLabel("Use it in the current field").uncheck();
+    if (scenario === "standalone") assert.equal(await page.getByLabel("Use it in the current field").isDisabled(), true);
+    await convert(page);
+    await page.waitForFunction(() => window.workerReply);
+    await page.evaluate(scenario => {
+      window.listingError = scenario === "listing failure";
+      window.selectionError = scenario === "selection failure";
+      window.listingGate = new Promise(resolve => { window.releaseListing = resolve; });
+      workerReply();
+    }, scenario);
+    await page.waitForFunction(() => uploads.length === 1);
+    await page.evaluate(() => answer("created"));
+    await page.waitForFunction(() => browses.length === 1);
+    await page.evaluate(scenario => {
+      if (scenario === "closed tile") fieldA.form.remove();
+      if (scenario === "replaced picker") fieldA.picker = {};
+      if (scenario === "dismissed picker") { picker.rendered = false; picker.element.remove(); }
+      releaseListing();
+    }, scenario);
+    await waitForStage(page, "Saved ");
+    const expectedMessage = {
+      "closed tile": " The original field is unavailable.", "replaced picker": " The original field is unavailable.",
+      "listing failure": " Could not refresh the listing. Listing failed",
+      "selection failure": " Could not fill the original field. Field refused selection",
+      "dismissed picker": " The original listing is unavailable."
+    };
+    assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes).${expectedMessage[scenario] ?? ""}`);
+    const applied = scenario === "listing failure" || scenario === "dismissed picker";
+    assert.deepEqual(await page.evaluate(() => [uploads.length, fieldA.value, fieldB.value, persisted, files.size, renders]),
+      [1, applied ? output : source, "other.webp", source, 2, ["listing failure", "dismissed picker"].includes(scenario) ? 0 : 1]);
+  });
+}
+
+for (const kind of ["denied", "collision", "lost", "missing", "mismatch"]) {
+  test(`upload result ${kind} retains the field and sends one request`, async t => {
+    const {page, input} = await jobFixture(t, {locale: kind === "lost" ? "ru" : "en"});
+    if (kind === "collision") await page.evaluate(path => files.set(path, [77]), output);
+    await startDelayedUpload(page);
+    await page.evaluate(() => dialog.close());
+    await page.evaluate(kind => answer(kind), kind);
+    await page.waitForFunction(() => document.querySelector("progress").hidden);
+    const expected = {denied: "Upload rejected. Permission denied", collision: "Upload rejected. File exists",
+      lost: "Создание файла не подтверждено. Connection lost", missing: "Creation unconfirmed.", mismatch: "Creation unconfirmed."};
+    assert.equal(await status(page).textContent(), expected[kind]);
+    await page.evaluate(() => dialog.element.querySelector("form").requestSubmit());
+    const surviving = kind === "denied" ? undefined : kind === "collision" ? [77] : [11, 22, 33];
+    assert.deepEqual(await page.evaluate(([source, output]) => [files.get(source), files.get(output),
+      fieldA.value, selections, browses, uploads.length], [source, output]), [input, surviving, source, [], [], 1]);
+    await page.evaluate(() => dialog.close());
+    assert.equal(await page.locator("dialog").count(), 0);
+  });
+}
+
+for (const failure of ["read", "malformed", "animated", "encoder"]) {
+  test(`${failure} failure reports the stage with zero uploads`, async t => {
+    const bytes = failure === "malformed" ? [1, 2, 3] : failure === "animated"
+      ? [...Buffer.from("RIFF\x0c\0\0\0WEBPANIM\0\0\0\0", "binary")] : undefined;
+    const {page, input} = await jobFixture(t, {realWorker: failure !== "encoder", bytes, httpStatus: failure === "read" ? 404 : 200});
+    await page.evaluate(path => files.set(path, [88]), output);
+    await open(page);
+    await convert(page);
+    if (failure === "encoder") {
+      await page.waitForFunction(() => window.workerError);
+      await page.evaluate(() => workerError());
+    }
+    await waitForStage(page, "failed.");
+    const reasons = {read: /Reading WebP failed\. HTTP 404/, malformed: /Validating WebP failed\. Invalid WebP/,
+      animated: /Validating WebP failed\. Animated WebP/, encoder: /Encoding KTX2 failed\. Encoder failed/};
+    assert.match(await status(page).textContent(), reasons[failure]);
+    assert.deepEqual(await page.evaluate(([s, p]) => [files.get(s), files.get(p), uploads, fieldA.value], [source, output]),
+      [input, [88], [], source]);
+  });
+}
+
+test("reading reports measured progress and can close before any worker starts", async t => {
+  const {page} = await jobFixture(t);
+  await page.evaluate(() => {
+    window.fetch = (_path, {signal}) => Promise.resolve(new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(Uint8Array.of(1, 2));
+        signal.addEventListener("abort", () => controller.error(signal.reason), {once: true});
+      }
+    }), {headers: {"content-length": "8"}}));
+  });
+  await open(page);
+  await convert(page);
+  await page.waitForFunction(() => document.querySelector("progress").value === 0.25);
+  assert.equal(await status(page).textContent(), "Reading WebP");
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  assert.deepEqual(await page.getByRole("alert").allTextContents(), ["Conversion canceled before upload."]);
+  assert.deepEqual(await page.evaluate(() => [typeof window.workerReply, uploads, files.size, selections]), ["undefined", [], 1, []]);
+});
+
+test("fromButton binding sends a native change only to the same connected input and form", async t => {
+  const {page} = await jobFixture(t);
+  await page.evaluate(async () => {
+    const {openConversionDialog} = await import("/scripts/conversion-dialog.mjs");
+    const {renderPicker} = await import("/scripts/file-picker.mjs");
+    const input = document.createElement("input");
+    input.value = fieldA.value;
+    fieldA.form.append(input);
+    window.changes = [];
+    fieldA.form.addEventListener("change", event => changes.push([event.target === input, input.value]));
+    const direct = {...picker, field: input, callback: null};
+    renderPicker(direct, direct.element, context => openConversionDialog(context, {
+      createSibling: destination => Promise.resolve({status: "created", path: destination.path})
+    }));
+  });
+  await open(page);
+  await convert(page);
+  await page.waitForFunction(() => window.workerReply);
+  await page.evaluate(() => workerReply());
+  await waitForStage(page, "Saved ");
+  assert.deepEqual(await page.evaluate(() => [changes, fieldA.value, fieldB.value, persisted]),
+    [[[true, output]], source, "other.webp", source]);
+});

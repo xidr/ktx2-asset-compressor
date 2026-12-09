@@ -60,3 +60,37 @@ export function renderPicker(picker, element, openDialog) {
     row.prepend(button);
   }
 }
+
+async function refreshListing({picker, source, directory}) {
+  const relevant = () => picker.rendered && picker.activeSource === source && picker.target === directory;
+  if (!relevant()) return {status: "unavailable"};
+  // Instance browse navigates (and can reopen the picker). Only replace the listing if
+  // this picker still shows the captured directory when the native browse reply arrives.
+  const result = await picker.constructor.browse(source, directory, {
+    type: picker.type, extensions: picker.extensions, wildcard: false
+  });
+  if (!relevant() || result.target !== directory) return {status: "unavailable"};
+  picker.result = result;
+  await picker.render();
+  return {status: "refreshed"};
+}
+
+async function applyField({picker, binding}, path) {
+  const live = liveBinding(picker);
+  if (!binding || live?.field !== binding.field || live.form !== binding.form) return {status: "unavailable"};
+  // Mirror the native FilePicker submit operation for fromButton and <file-picker>.
+  if (picker.field) {
+    picker.field.value = path;
+    picker.field.dispatchEvent(new Event("change", {bubbles: true, cancelable: true}));
+  }
+  if (picker.callback) await picker.callback(path, picker);
+  else if (!picker.field) return {status: "unavailable"};
+  return {status: "applied"};
+}
+
+export async function finishInPicker(context, path, useField) {
+  const failed = error => ({status: "failed", reason: error?.message || String(error)});
+  const listing = await refreshListing(context).catch(failed);
+  const field = useField ? await applyField(context, path).catch(failed) : {status: "skipped"};
+  return {listing, field};
+}

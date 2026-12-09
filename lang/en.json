@@ -14,7 +14,24 @@
       "useField": "Use it in the current field",
       "noField": "This picker has no associated field.",
       "restore": "Restore defaults",
-      "preferenceError": "Could not save your conversion preferences."
+      "preferenceError": "Could not save your conversion preferences.",
+      "convert": "Convert",
+      "writerUnavailable": "Conversion is unavailable until storage can create the sibling without overwriting an existing file.",
+      "reading": "Reading WebP",
+      "encoding": "Encoding KTX2",
+      "uploading": "Uploading KTX2",
+      "finishing": "Finishing upload",
+      "cancelled": "Conversion canceled before upload.",
+      "failed": "{stage} failed. {reason}",
+      "rejected": "Upload rejected.",
+      "unconfirmed": "Creation unconfirmed.",
+      "saved": "Saved {path} ({size} bytes).",
+      "listingUnavailable": "The original listing is unavailable.",
+      "listingFailed": "Could not refresh the listing. {reason}",
+      "fieldUnavailable": "The original field is unavailable.",
+      "fieldFailed": "Could not fill the original field. {reason}",
+      "validate": "Validating WebP",
+      "decode": "Decoding WebP"
     }
   }
 }
