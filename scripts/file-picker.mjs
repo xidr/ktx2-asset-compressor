@@ -1,18 +1,33 @@
 const FILE_ROW = 'section[data-files] .files-list > li[data-file][data-action="pickFile"][data-path][data-name]';
 const ACTION = "ktx2-picker-action";
+const originalBindings = new WeakMap();
 
 function canConvert(picker) {
   return game.ready && game.user?.isGM === true && picker.activeSource === "data" && picker.canUpload;
 }
 
-function originalBinding(picker, document) {
-  // Native <file-picker> supplies a callback and retains the picker on the element.
+function captureBinding(picker, document) {
+  // Native <file-picker> retains its picker. FilePicker.fromButton supplies the field directly.
+  const direct = Boolean(picker.field);
   const field = picker.field ?? Array.from(document.querySelectorAll("file-picker"))
     .find(element => element.picker === picker);
-  return field?.isConnected && field.form?.isConnected ? {field, form: field.form} : null;
+  const form = field?.form;
+  return field?.isConnected && form?.isConnected ? {field, form, direct} : null;
+}
+
+function liveBinding(picker) {
+  const binding = originalBindings.get(picker);
+  if (!binding) return null;
+  const {field, form, direct} = binding;
+  if (!field.isConnected || !form.isConnected || field.form !== form || field.ownerDocument.defaultView?.closed !== false) return null;
+
+  const samePicker = direct ? picker.field === field : !picker.field && field.picker === picker;
+  return samePicker ? {field, form} : null;
 }
 
 export function renderPicker(picker, element, openDialog) {
+  // A tile sheet can move to another window while its picker stays in this one.
+  if (!originalBindings.has(picker)) originalBindings.set(picker, captureBinding(picker, element.ownerDocument));
   for (const previous of element.querySelectorAll(`button.${ACTION}`)) previous.remove();
   if (!canConvert(picker)) return;
 
@@ -40,7 +55,7 @@ export function renderPicker(picker, element, openDialog) {
         || !element.contains(row) || row.dataset.path !== path || row.dataset.name !== name) return;
 
       button.focus({preventScroll: true});
-      openDialog({path, name, source, directory, picker, binding: originalBinding(picker, document)});
+      openDialog({path, name, source, directory, picker, binding: liveBinding(picker)});
     });
     row.prepend(button);
   }

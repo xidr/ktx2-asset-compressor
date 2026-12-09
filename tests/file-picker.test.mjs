@@ -127,6 +127,61 @@ test("capture the original picker and binding, handle two tile sheets and a stan
   ]);
 });
 
+test("detaching tile A keeps its picker bound to A while tile B stays open", async t => {
+  const page = await fixture(t);
+  const observed = await page.evaluate(async () => {
+    const {renderPicker} = await import("/scripts/file-picker.mjs");
+    const originalForm = fieldA.form;
+    const detached = window.open("about:blank");
+    try {
+      detached.document.body.append(originalForm);
+      const handoffs = [];
+      renderPicker(picker, picker.element, ({binding}) => {
+        handoffs.push(binding ? [binding.field === fieldA, binding.form === originalForm] : null);
+      });
+      const action = picker.element.querySelector(".ktx2-picker-action");
+      action.click();
+      // The still-open tile can start another picker before this picker is used again.
+      fieldA.picker = {};
+      action.click();
+      return {handoffs, tileAInPopup: fieldA.ownerDocument === detached.document,
+        tileBStillOpen: document.querySelector("#tileB file-picker") === fieldB};
+    } finally {
+      detached.close();
+    }
+  });
+  assert.deepEqual(observed, {handoffs: [[true, true], null], tileAInPopup: true, tileBStillOpen: true});
+});
+
+test("a picker cannot acquire a replacement field or form after its first render", async t => {
+  const page = await fixture(t);
+  const results = await page.evaluate(async () => {
+    const {renderPicker} = await import("/scripts/file-picker.mjs");
+    const input = document.createElement("input");
+    fieldA.form.append(input);
+    const direct = {...picker, field: input};
+    const standalone = {...picker};
+    const handoffs = [];
+    const render = app => renderPicker(app, app.element, ({binding}) => {
+      handoffs.push(binding ? [binding.field === input, binding.form === fieldA.form] : null);
+    });
+    const activate = () => picker.element.querySelector(".ktx2-picker-action").click();
+    render(direct);
+    activate();
+    fieldB.form.append(input);
+    activate();
+    direct.field = fieldB;
+    render(direct);
+    activate();
+    render(standalone);
+    fieldB.picker = standalone;
+    render(standalone);
+    activate();
+    return handoffs;
+  });
+  assert.deepEqual(results, [[true, true], null, null, null]);
+});
+
 test("ineligible views remove controls and stale activation rechecks the current view", async t => {
   const page = await fixture(t);
   await page.evaluate(() => {
