@@ -27,16 +27,58 @@ async function fixture(t, {mode = "details", locale = "en", isGM = true} = {}) {
   const strings = JSON.parse(await readFile(new URL(catalog.path, root)));
   await page.evaluate(async ({manifest, mode, strings, isGM, readPath}) => {
     const hooks = new Map();
-    window.Hooks = {on: (name, handler) => hooks.set(name, handler)};
-    window.game = {ready: true, user: {isGM}, i18n: {
+    window.Hooks = {
+      once: (name, handler) => hooks.set(name, handler),
+      on: (name, handler) => hooks.set(name, handler)
+    };
+    window.game = {ready: true, user: {isGM, id: "gmA"}, world: {id: "world1"}, i18n: {
+      localize(key) { return key.split(".").reduce((o, k) => o[k], strings); },
       format(key, data) {
         const value = key.split(".").reduce((o, k) => o[k], strings);
         return value.replace(/\{(\w+)\}/g, (_, k) => data[k]);
       }
     }};
     window.previews = [];
-    window.foundry = {applications: {api: {DialogV2: {prompt: config => previews.push(config)}}}};
+    const records = new Map();
+    window.writes = [];
+    game.settings = {
+      register(namespace, key, config) { this.setting = {namespace, key, ...config}; },
+      recordId(namespace, key) {
+        const {setting} = this;
+        if (namespace !== setting.namespace || key !== setting.key) throw Error("Unregistered setting");
+        return JSON.stringify([game.world.id, setting.scope === "user" ? game.user.id : null, namespace, key]);
+      },
+      get(namespace, key) { return records.get(this.recordId(namespace, key)) ?? this.setting.default; },
+      async set(namespace, key, value) {
+        const id = this.recordId(namespace, key);
+        writes.push(value);
+        await window.beforeWrite?.();
+        records.set(id, value);
+      }
+    };
+    window.ui = {notifications: {error(message) {
+      const alert = document.createElement("p");
+      alert.setAttribute("role", "alert");
+      alert.textContent = message;
+      document.body.append(alert);
+    }}};
+    window.foundry = {applications: {api: {DialogV2: {prompt(config) {
+      previews.push(config);
+      const element = document.createElement("dialog");
+      const form = document.createElement("form");
+      form.innerHTML = config.content.innerHTML;
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Close";
+      close.onclick = () => element.remove();
+      form.append(close);
+      element.append(form);
+      document.body.append(element);
+      element.show();
+      config.render(new Event("render"), {element});
+    }}}}};
     for (const path of manifest.esmodules) await import("/" + path);
+    hooks.get("init")();
     // Mirror Foundry 14.371's file row attributes and selection/drag listeners.
     document.body.innerHTML = `
       <form id="tileA"><file-picker name="texture.src"></file-picker></form>
@@ -83,7 +125,7 @@ for (const mode of ["details", "thumbs", "tiles", "images"]) {
     await button.focus();
     await page.keyboard.press("Enter");
     await button.click();
-    assert.deepEqual(await page.evaluate(() => previews.map(p => p.content.textContent)), Array(2).fill("Source preview: " + readPath));
+    assert.deepEqual(await page.evaluate(() => previews.map(p => p.content.querySelector('[data-path="source"]').textContent)), Array(2).fill(readPath));
     assert.equal(await page.evaluate(() => selected), "maps/other.webp");
     assert.equal(await button.evaluate(el => el.dispatchEvent(new DragEvent("dragstart", {bubbles: true, cancelable: true}))), false);
     assert.equal(await page.evaluate(() => drags), 0);
@@ -220,7 +262,10 @@ test("player entry point has no row action", async t => {
 test("Russian row label and preview resolve through the manifest catalog", async t => {
   const page = await fixture(t, {locale: "ru"});
   await page.getByRole("button", {name: "Преобразовать An Inn.WeBp в KTX2"}).click();
-  assert.equal(await page.evaluate(() => previews[0].content.textContent), "Предпросмотр исходного файла: " + readPath);
+  const dialog = page.getByRole("dialog");
+  assert.deepEqual(await dialog.locator("dl > *").allTextContents(), ["Исходный WebP", readPath, "Выходной KTX2", "maps/An Inn.ktx2"]);
+  assert.equal(await dialog.getByLabel("Предустановка").inputValue(), "etc1s");
+  assert.equal(await dialog.getByLabel("Мип-карты").isChecked(), true);
 });
 
 for (const mode of ["tiles", "images"]) {
@@ -244,3 +289,98 @@ for (const mode of ["tiles", "images"]) {
     assert.deepEqual(result, [true, true]);
   });
 }
+
+const defaults = {preset: "etc1s", mipmaps: true, useField: true};
+const openOptions = page => page.locator('[data-name="An Inn.WeBp"] button').click();
+const closeOptions = page => page.getByRole("button", {name: "Close", exact: true}).click();
+async function choices(page) {
+  return page.getByRole("dialog").locator("form").evaluate(form => ({
+    preset: form.elements.preset.value, mipmaps: form.elements.mipmaps.checked, useField: form.elements.useField.checked
+  }));
+}
+
+test("edit both presets, close during a pending save, reopen and restore defaults", async t => {
+  const page = await fixture(t);
+  await openOptions(page);
+  assert.deepEqual(await choices(page), defaults);
+  assert.deepEqual(await page.locator("dialog dl > *").allTextContents(), ["Source WebP", readPath, "Output KTX2", "maps/An Inn.ktx2"]);
+  assert.deepEqual(await page.locator("dialog option").allTextContents(), ["Smaller file (ETC1S)", "Higher detail (UASTC)"]);
+  await page.evaluate(() => {
+    const gate = new Promise(resolve => { window.release = resolve; });
+    window.beforeWrite = () => gate;
+  });
+  await page.getByLabel("Mipmaps").uncheck();
+  await page.getByLabel("Preset").selectOption("uastc");
+  await page.getByLabel("Use it in the current field").uncheck();
+  await closeOptions(page);
+  await openOptions(page);
+  const edits = [
+    {...defaults, mipmaps: false},
+    {...defaults, mipmaps: false, preset: "uastc"},
+    {preset: "uastc", mipmaps: false, useField: false}
+  ];
+  assert.deepEqual(await choices(page), edits[2]);
+  assert.deepEqual(await page.evaluate(() => writes), edits.slice(0, 1));
+  await page.evaluate(() => release());
+  assert.deepEqual(await page.evaluate(() => writes), edits);
+  await page.getByRole("button", {name: "Restore defaults"}).click();
+  assert.deepEqual(await choices(page), defaults);
+  await closeOptions(page);
+  await openOptions(page);
+  assert.deepEqual(await choices(page), defaults);
+  assert.deepEqual(await page.evaluate(() => writes), [...edits, defaults]);
+});
+
+test("preferences follow the GM and world and survive a standalone picker", async t => {
+  const page = await fixture(t);
+  await openOptions(page);
+  assert.equal(await page.evaluate(() => game.settings.setting.scope), "user");
+  await page.getByLabel("Preset").selectOption("uastc");
+  await closeOptions(page);
+  for (const [world, gm, preset] of [["world1", "gmB", "etc1s"], ["world2", "gmA", "etc1s"], ["world1", "gmA", "uastc"]]) {
+    await page.evaluate(([world, gm]) => { game.world.id = world; game.user.id = gm; }, [world, gm]);
+    await openOptions(page);
+    assert.deepEqual(await choices(page), {...defaults, preset});
+    await closeOptions(page);
+  }
+  await page.evaluate(() => { fieldA.picker = undefined; });
+  await openOptions(page);
+  assert.equal(await page.getByLabel("Use it in the current field").isDisabled(), true);
+  assert.equal(await page.getByText("This picker has no associated field.").isVisible(), true);
+  await page.getByLabel("Mipmaps").uncheck();
+  await closeOptions(page);
+  await page.evaluate(() => { fieldA.picker = picker; });
+  await openOptions(page);
+  assert.deepEqual(await choices(page), {...defaults, mipmaps: false, preset: "uastc"});
+  assert.equal(await page.evaluate(() => writes.length), 2);
+});
+
+test("a failed preference save reports the failure and later edits still persist", async t => {
+  const page = await fixture(t);
+  await openOptions(page);
+  await page.evaluate(() => {
+    window.beforeWrite = () => { delete window.beforeWrite; throw Error("Save rejected"); };
+  });
+  await page.getByLabel("Mipmaps").uncheck();
+  assert.equal(await page.getByRole("alert").textContent(), "Could not save your conversion preferences.");
+  await closeOptions(page);
+  await openOptions(page);
+  assert.deepEqual(await choices(page), defaults);
+  await page.getByLabel("Use it in the current field").uncheck();
+  await closeOptions(page);
+  await openOptions(page);
+  assert.deepEqual(await choices(page), {...defaults, useField: false});
+});
+
+test("the output uses the storage directory and basename while the read path retains its URL encoding", async t => {
+  const page = await fixture(t);
+  const source = "/foundry/maps/50%25%20Keep.webp.WeBp";
+  await page.evaluate(source => {
+    const row = picker.element.querySelector('[data-name="An Inn.WeBp"]');
+    row.dataset.name = "50% Keep.webp.WeBp";
+    row.dataset.path = source;
+    render();
+  }, source);
+  await page.getByRole("button", {name: "Convert 50% Keep.webp.WeBp to KTX2"}).click();
+  assert.deepEqual(await page.locator("dialog dd").allTextContents(), [source, "maps/50% Keep.webp.ktx2"]);
+});

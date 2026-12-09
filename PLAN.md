@@ -14,9 +14,9 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 
 ### 2. Dialog options and preferences
 
-- [ ] Show the exact source and sibling paths in both locales. For the preview and upload, use the captured storage directory and basename, replacing only the final WebP suffix. Read the source using the exact row path, including any URL encoding.
+- [ ] Show the exact source and sibling paths in both locales. Derive the preview from the captured storage directory and basename, replacing only the final WebP suffix. Preserve any URL encoding in the source path.
 - [ ] Default to **Smaller file** (ETC1S) with mipmaps and field use checked. Offer **Higher detail** (UASTC) and allow mipmaps to be cleared with either preset.
-- [ ] Persist each edit in order per GM per world. Close before Convert, reopen, restore defaults and reopen again. Check two GMs in one world, one GM across worlds, and a visible error if a preference write fails. A standalone picker disables field use with a reason, preserves the saved choice and still allows file creation.
+- [ ] Persist each edit in order per GM per world. Close before Convert, reopen, restore defaults and reopen again. Check two GMs in one world, one GM across worlds, and a visible error if a preference write fails. A standalone picker disables field use with a reason and preserves the saved choice.
 
 ### 3. Bundled worker
 
@@ -25,10 +25,10 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 
 ### 4. Dialog job and picker follow-up with simulated storage
 
-- [ ] Start work only on **Convert**. Double-submit and browse elsewhere during encoding. Verify the picker stays responsive, the WebP survives, and exactly one upload targets the previewed sibling using the captured options. The dialog shows reading, encoding and upload stages with measured progress when available and an indeterminate bar otherwise.
+- [ ] Start work only on **Convert**. Read the exact captured row path, including URL encoding. Double-submit and browse elsewhere during encoding. Verify the picker stays responsive, the WebP survives, and exactly one upload targets the previewed sibling using the captured options. The dialog shows reading, encoding and upload stages with measured progress when available and an indeterminate bar otherwise.
 - [ ] Fail the read, supply animated or malformed WebP, and force an encoder failure. Each case reports the failing stage and available reason, releases resources and sends zero uploads. Verify the field and existing files retain their original values.
 - [ ] Race close against the worker reply in both orders. Close first cancels encoding, terminates the worker, releases buffers and gives one cancellation notice. A late reply sends zero uploads. After dispatch, repeated close attempts show **Finishing upload** and keep the dialog open through cleanup and the final report. Expect one upload and one terminal outcome.
-- [ ] Only confirmed creation of the intended sibling triggers picker follow-up. Refresh the relevant live listing and independently apply the returned path through native selection if field use was checked and the original field, form and picker still match. Check cleared field use, a standalone picker, and tile A closed with tile B still open.
+- [ ] Only confirmed creation of the intended sibling triggers picker follow-up. Refresh the relevant live listing and independently apply the returned path through native selection if field use was checked and the original field, form and picker still match. Check cleared field use, successful creation from a standalone picker, and tile A closed with tile B still open.
 - [ ] Fail the listing refresh with a valid field, then fail field selection after a successful refresh. In each case complete the independent follow-up, report the saved path and actual byte count with the specific issue, and verify one upload.
 - [ ] Simulate a denied write, a collision and a completed write with a lost or ambiguous reply. Report a confirmed rejection with its available reason. Report **creation unconfirmed** for an ambiguous result, even if the filename subsequently appears. Preserve the field in every case and verify zero automatic retries.
 
@@ -45,7 +45,7 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 - [ ] **Module pilot · blocked on verified storage integration and environment designation.** Confirm the deployed revision and enabled module on 14.371. In a GM session, open the row from a tile, convert a transparent WebP and compare the reported path and size with the saved sibling. Verify both files appear in the refreshed picker and the original WebP hash matches. With field use cleared, verify the original field value.
 - [ ] Dismiss and save the edited tile in separate runs. Reopen the scene. After dismissal the tile still uses the WebP. Only a normal parent-form save persists the KTX2 path. Other tiles keep their original references in both cases. In isolated GM and player sessions, check dimensions, orientation and transparency. Confirm only the GM sees the conversion action. Record role, action, expectation, observation and any reason a check is pending. [Live procedure](knowledge%20base/how-to/run-live-foundry-checks/run-live-foundry-checks.md)
 
-The planner commits tested changes and requests a fresh review for each batch. Run applicable metadata, locale, targeted behavior and full suite checks. Record gaps separately from observations. Only batch 1 is approved for implementation, with a Standard builder.
+The planner commits tested changes and requests a fresh review for each batch. Run applicable metadata, locale, targeted behavior and full suite checks. Record gaps separately from observations. Batches 1 and 2 are approved for implementation with Standard builders.
 
 ## Batch 1 evidence
 

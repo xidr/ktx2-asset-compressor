@@ -2,8 +2,19 @@
   "ktx2-asset-compressor": {
     "picker": {
       "convert": "Convert to KTX2",
-      "convertFile": "Convert {name} to KTX2",
-      "preview": "Source preview: {path}"
+      "convertFile": "Convert {name} to KTX2"
+    },
+    "dialog": {
+      "source": "Source WebP",
+      "sibling": "Output KTX2",
+      "preset": "Preset",
+      "smaller": "Smaller file (ETC1S)",
+      "detail": "Higher detail (UASTC)",
+      "mipmaps": "Mipmaps",
+      "useField": "Use it in the current field",
+      "noField": "This picker has no associated field.",
+      "restore": "Restore defaults",
+      "preferenceError": "Could not save your conversion preferences."
     }
   }
 }

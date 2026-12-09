@@ -1,7 +1,7 @@
 {
   "id": "ktx2-asset-compressor",
   "title": "KTX2 Asset Compressor",
-  "description": "Opens a source preview for static WebP conversion from a GM’s native File Picker.",
+  "description": "Preview WebP and sibling KTX2 paths in the native File Picker and remember conversion options for each GM in each world.",
   "version": "0.1.0",
   "compatibility": {
     "minimum": "14"
