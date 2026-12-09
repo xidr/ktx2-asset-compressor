@@ -195,7 +195,7 @@ test("fromButton replacement keeps B's native selection when A rerenders and its
   });
   assert.equal(selected, "maps/other.webp");
   await page.evaluate(() => { picker.render(); answer("created"); });
-  await waitForStage(page, "Saved ");
+  await waitForStage(page, "The original field is unavailable.");
   assert.deepEqual(await page.evaluate(() => [picker.field.value, selections, uploads.length]),
     [selected, [selected], 1]);
   assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes). The original field is unavailable.`);
@@ -204,7 +204,8 @@ test("fromButton replacement keeps B's native selection when A rerenders and its
 test("fromButton dismissal preserves the owned field and applies the confirmed path exactly once", installedPicker, async t => {
   const page = await directPickerJob(t);
   await page.evaluate(() => { picker.close(); answer("created"); });
-  await waitForStage(page, "Saved ");
+  await waitForStage(page, "The original listing is unavailable.");
+  await page.waitForFunction(path => picker.field.value === path, output);
   assert.deepEqual(await page.evaluate(() => [picker.field.value, selections, uploads.length]),
     [output, [output], 1]);
   assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes). The original listing is unavailable.`);
@@ -234,6 +235,7 @@ test("normal Convert reads the captured URL and sends real KTX2 bytes once to th
   await page.waitForFunction(() => uploads.length === 1);
   await page.evaluate(() => answer("created"));
   await waitForStage(page, "Saved ");
+  await page.waitForFunction(path => picker.result?.files.includes(path) && renders && fieldA.value === path, output);
   const result = await page.evaluate(source => ({uploads, selections, browses, renders, persisted,
     field: fieldA.value, source: files.get(source), output: files.get(uploads[0].destination.path), listing: picker.result.files}), source);
   assert.equal(result.uploads.length, 1);
@@ -271,7 +273,49 @@ test("closing during encoding cancels once and a late worker reply cannot upload
     [1, [], [], [[source, input], [plain, [41, 42]]], source]);
 });
 
-test("upload wins the close race and keeps the dialog open through picker follow-up", async t => {
+for (const held of ["render", "callback"]) {
+  test(`stalled picker ${held} allows independent completion and Close after confirmation`, async t => {
+    const {page} = await jobFixture(t);
+    await startDelayedUpload(page);
+    const close = page.getByRole("button", {name: "Close", exact: true});
+    await close.click();
+    assert.equal(await status(page).textContent(), "Finishing upload");
+    assert.deepEqual(await page.evaluate(() => [browses.length, selections.length]), [0, 0]);
+
+    await page.evaluate(held => {
+      const original = picker[held];
+      picker[held] = async function (...args) {
+        await original.apply(this, args);
+        await new Promise(resolve => { window.releasePicker = resolve; });
+        throw Error("Late " + held + " failure");
+      };
+      window.listingError = held === "callback";
+      window.originalDialog = dialog;
+    }, held);
+    const deadline = performance.now() + 1000;
+    const remaining = () => Math.max(1, deadline - performance.now());
+    await page.evaluate(() => answer("created"));
+    const saved = `Saved ${output} (3 bytes).`;
+    const report = held === "render" ? saved : saved + " Could not refresh the listing. Listing failed";
+    await page.waitForFunction(({report, output}) => window.releasePicker && fieldA.value === output
+      && document.querySelector('[role="status"]').textContent === report, {report, output}, {timeout: remaining()});
+    assert.ok(await page.locator("progress").isHidden());
+    await close.click({timeout: remaining()});
+    await page.locator("dialog").waitFor({state: "detached", timeout: remaining()});
+    assert.ok(performance.now() <= deadline, "confirmed report and dismissal within one second");
+
+    await page.locator('#picker [data-path="maps/other.webp"] button').click();
+    await page.evaluate(() => releasePicker());
+    assert.equal(await status(page).textContent(), "");
+    assert.deepEqual(await page.evaluate(path => [
+      originalDialog.element.isConnected, originalDialog.element.querySelector('[role="status"]').textContent,
+      dialog.element.isConnected, document.querySelectorAll("dialog").length, previews.length,
+      uploads.length, browses.length, selections, fieldA.value, fieldB.value, files.get(path)
+    ], output), [false, report, true, 1, 2, 1, 1, [output], output, "other.webp", [11, 22, 33]]);
+  });
+}
+
+test("upload wins the close race until confirmation, then Close dismisses during browse", async t => {
   const {page} = await jobFixture(t, {measuredProgress: true});
   await startDelayedUpload(page);
   assert.equal(await status(page).textContent(), "Uploading KTX2");
@@ -286,15 +330,14 @@ test("upload wins the close race and keeps the dialog open through picker follow
     answer("created");
   });
   await page.waitForFunction(() => browses.length === 1);
-  await page.evaluate(() => dialog.close());
-  assert.equal(await status(page).textContent(), "Finishing upload");
-  await page.evaluate(() => releaseListing());
   await waitForStage(page, "Saved ");
   assert.equal(await page.locator("progress").isHidden(), true);
   assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes).`);
-  assert.deepEqual(await page.evaluate(() => [terminated, uploads.length, selections, files.size]), [1, 1, [output], 3]);
   await page.getByRole("button", {name: "Close", exact: true}).click();
   assert.equal(await page.locator("dialog").count(), 0);
+  await page.evaluate(() => releaseListing());
+  await page.waitForFunction(path => renders && fieldA.value === path, output);
+  assert.deepEqual(await page.evaluate(() => [terminated, uploads.length, selections, files.size]), [1, 1, [output], 3]);
 });
 
 test("browsing during encoding preserves the request and original field while leaving the new directory open", async t => {
@@ -311,8 +354,9 @@ test("browsing during encoding preserves the request and original field while le
   });
   await page.waitForFunction(() => uploads.length === 1);
   await page.evaluate(() => answer("created"));
-  await waitForStage(page, "Saved ");
-  assert.match(await status(page).textContent(), /original listing is unavailable/);
+  await waitForStage(page, "The original listing is unavailable.");
+  await page.waitForFunction(path => fieldA.value === path, output);
+  assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes). The original listing is unavailable.`);
   assert.deepEqual(await page.evaluate(() => [workerOptions, uploads.map(u => u.destination.path), browses, selections, picker.target]),
     [{preset: "uastc", mipmaps: true}, [output], [], [output], "tokens"]);
 });
@@ -332,23 +376,30 @@ for (const scenario of ["unchecked", "standalone", "closed tile", "replaced pick
       workerReply();
     }, scenario);
     await page.waitForFunction(() => uploads.length === 1);
-    await page.evaluate(() => answer("created"));
-    await page.waitForFunction(() => browses.length === 1);
+    // The binding was captured when the row opened. Invalidate it before confirmation
+    // so the independent field operation must recheck the original form and picker.
     await page.evaluate(scenario => {
       if (scenario === "closed tile") fieldA.form.remove();
       if (scenario === "replaced picker") fieldA.picker = {};
+      answer("created");
+    }, scenario);
+    await page.waitForFunction(() => browses.length === 1);
+    await page.evaluate(scenario => {
       if (scenario === "dismissed picker") { picker.rendered = false; picker.element.remove(); }
       releaseListing();
     }, scenario);
-    await waitForStage(page, "Saved ");
     const expectedMessage = {
       "closed tile": " The original field is unavailable.", "replaced picker": " The original field is unavailable.",
       "listing failure": " Could not refresh the listing. Listing failed",
       "selection failure": " Could not fill the original field. Field refused selection",
       "dismissed picker": " The original listing is unavailable."
     };
-    assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes).${expectedMessage[scenario] ?? ""}`);
+    const report = `Saved ${output} (3 bytes).${expectedMessage[scenario] ?? ""}`;
+    await waitForStage(page, report);
+    assert.equal(await status(page).textContent(), report);
     const applied = scenario === "listing failure" || scenario === "dismissed picker";
+    if (applied) await page.waitForFunction(path => fieldA.value === path, output);
+    else await page.waitForFunction(() => renders > 0);
     assert.deepEqual(await page.evaluate(() => [uploads.length, fieldA.value, fieldB.value, persisted, files.size, renders]),
       [1, applied ? output : source, "other.webp", source, 3, ["listing failure", "dismissed picker"].includes(scenario) ? 0 : 1]);
   });
@@ -403,6 +454,30 @@ for (const lateReply of ["confirmLate", "rejectLate"]) {
   });
 }
 
+test("confirmed creation reports both stalled picker deadlines and ignores their late settlements", async t => {
+  const {page} = await jobFixture(t);
+  await page.clock.install();
+  await startDelayedUpload(page);
+  await page.evaluate(() => {
+    const render = picker.render;
+    const select = picker.callback;
+    const pending = new Promise(resolve => { window.releasePicker = resolve; });
+    picker.render = async () => { await render(); await pending; };
+    picker.callback = async (path, app) => { select(path, app); await pending; };
+    answer("created");
+  });
+  await page.waitForFunction(path => renders && fieldA.value === path, output);
+  const saved = `Saved ${output} (3 bytes).`;
+  assert.equal(await status(page).textContent(), saved);
+  await page.clock.fastForward(16_000);
+  const report = saved + " Could not refresh the listing. Timed out waiting for a response."
+    + " Could not fill the original field. Timed out waiting for a response.";
+  assert.equal(await status(page).textContent(), report);
+  await page.evaluate(() => releasePicker());
+  assert.equal(await status(page).textContent(), report);
+  assert.deepEqual(await page.evaluate(() => [uploads.length, browses.length, renders, selections]), [1, 1, 1, [output]]);
+});
+
 test("silent listing acknowledgement preserves confirmed creation and ignores its late result", async t => {
   const {page} = await jobFixture(t, {locale: "ru"});
   await page.clock.install();
@@ -412,7 +487,6 @@ test("silent listing acknowledgement preserves confirmed creation and ignores it
     answer("created");
   });
   await page.waitForFunction(() => browses.length === 1);
-  await page.evaluate(() => dialog.close());
   await page.clock.fastForward(16_000);
   const message = `Сохранён файл ${output} (3 байт). Не удалось обновить список файлов. Время ожидания ответа истекло.`;
   assert.equal(await status(page).textContent(), message);
@@ -490,6 +564,7 @@ test("fromButton binding sends a native change only to the same connected input 
   await page.waitForFunction(() => window.workerReply);
   await page.evaluate(() => workerReply());
   await waitForStage(page, "Saved ");
+  await page.waitForFunction(() => changes.length > 0);
   assert.deepEqual(await page.evaluate(() => [changes, fieldA.value, fieldB.value, persisted]),
     [[[true, output]], source, "other.webp", source]);
 });
@@ -526,6 +601,7 @@ for (const identical of [false, true]) {
     for (const {index, path, bytes} of writes) {
       assert.equal(path, paths[index]);
       assert.equal(await status(pages[index]).textContent(), `Saved ${path} (${bytes.length} bytes).`);
+      await pages[index].waitForFunction(expected => fieldA.value === expected, path);
       assert.deepEqual(await pages[index].evaluate(() => [uploads.length, selections, fieldA.value, persisted]),
         [1, [path], path, source]);
       if (!identical) assert.deepEqual(files.get(path), bytes);

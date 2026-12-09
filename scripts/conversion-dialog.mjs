@@ -156,11 +156,18 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       signal.throwIfAborted();
       // This synchronous transition and the call that follows are the upload dispatch boundary.
       this.#enter("uploading");
-      this.#message = await this.#upload(bytes, options.useField);
+      const size = bytes.byteLength;
+      const uploadError = await this.#upload(bytes);
+      if (uploadError !== undefined) {
+        this.#message = uploadError;
+        return;
+      }
+      this.#message = format("saved", {path: this.#destination.path, size});
     } catch (error) {
       if (signal.aborted) return;
       const stage = ["validate", "decode"].includes(error?.stage) ? error.stage : this.#stage;
       this.#message = format("failed", {stage: label(stage), reason: error?.message || String(error)});
+      return;
     } finally {
       this.#controller = undefined;
       if (!signal.aborted) {
@@ -168,10 +175,21 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
         this.#display();
       }
     }
+
+    // The matching acknowledgement has been displayed. Each picker outcome belongs to this dialog.
+    const saved = this.#message;
+    const notes = {};
+    await finishInPicker(this.#context, this.#destination.path, options.useField, (operation, outcome) => {
+      if (this.#stage === "closed") return;
+      if (outcome.status === "unavailable") notes[operation] = label(operation + "Unavailable");
+      else if (outcome.status === "failed") notes[operation] = format(operation + "Failed", {reason: outcome.reason});
+      else return;
+      this.#message = [saved, notes.listing, notes.field].filter(Boolean).join(" ");
+      this.#display();
+    });
   }
 
-  async #upload(bytes, useField) {
-    const size = bytes.byteLength;
+  async #upload(bytes) {
     let reply;
     try {
       let transferred = 0;
@@ -185,15 +203,6 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     }
     if (reply?.status === "rejected") return [label("rejected"), reply.reason].filter(Boolean).join(" ");
     if (reply?.status !== "created" || reply.path !== this.#destination.path) return label("unconfirmed");
-
-    const saved = format("saved", {path: reply.path, size});
-    const {listing, field} = await finishInPicker(this.#context, reply.path, useField);
-    const messages = [saved];
-    if (listing.status === "unavailable") messages.push(label("listingUnavailable"));
-    if (listing.status === "failed") messages.push(format("listingFailed", {reason: listing.reason}));
-    if (field.status === "unavailable") messages.push(label("fieldUnavailable"));
-    if (field.status === "failed") messages.push(format("fieldFailed", {reason: field.reason}));
-    return messages.join(" ");
   }
 
   async close(options) {

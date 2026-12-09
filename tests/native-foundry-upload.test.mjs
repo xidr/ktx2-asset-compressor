@@ -126,6 +126,7 @@ test("14.371 tile conversions upload once through native FilePicker to isolated 
     assert.equal(reply.data.status, "success");
     assert.equal(reply.data.path, path);
     assert.equal(await result(job).textContent(), `Saved ${path} (${bytes.length} bytes).`);
+    await job.page.waitForFunction(path => fieldA.value === path && picker.result?.files.includes(path), path);
     assert.equal(await job.page.evaluate(() => fieldA.value), path);
     assert.ok((await job.page.evaluate(() => picker.result.files)).includes(path));
     assert.deepEqual(await readFile(join(location, filename)), bytes);

@@ -2,7 +2,7 @@ import {waitForReply} from "./wait-for-reply.mjs";
 
 const FILE_ROW = 'section[data-files] .files-list > li[data-file][data-action="pickFile"][data-path][data-name]';
 const ACTION = "ktx2-picker-action";
-const LISTING_REPLY_MS = 15_000;
+const PICKER_REPLY_MS = 15_000;
 const originalBindings = new WeakMap();
 const currentDirectBindings = new WeakMap();
 
@@ -70,15 +70,15 @@ export function renderPicker(picker, element, openDialog) {
   }
 }
 
-async function refreshListing({picker, source, directory}) {
+async function refreshListing({picker, source, directory}, isPending) {
   const relevant = () => picker.rendered && picker.activeSource === source && picker.target === directory;
   if (!relevant()) return {status: "unavailable"};
   // Instance browse navigates (and can reopen the picker). Only replace the listing if
   // this picker still shows the captured directory when the native browse reply arrives.
-  const result = await waitForReply(LISTING_REPLY_MS, () => picker.constructor.browse(source, directory, {
+  const result = await picker.constructor.browse(source, directory, {
     type: picker.type, extensions: picker.extensions, wildcard: false
-  }));
-  if (!relevant() || result.target !== directory) return {status: "unavailable"};
+  });
+  if (!isPending() || !relevant() || result.target !== directory) return {status: "unavailable"};
   picker.result = result;
   await picker.render();
   return {status: "refreshed"};
@@ -97,9 +97,16 @@ async function applyField({picker, binding}, path) {
   return {status: "applied"};
 }
 
-export async function finishInPicker(context, path, useField) {
-  const failed = error => ({status: "failed", reason: error?.message || String(error)});
-  const listing = await refreshListing(context).catch(failed);
-  const field = useField ? await applyField(context, path).catch(failed) : {status: "skipped"};
+export async function finishInPicker(context, path, useField, report = () => {}) {
+  async function followUp(operation, request) {
+    const outcome = await waitForReply(PICKER_REPLY_MS, request)
+      .catch(error => ({status: "failed", reason: error?.message || String(error)}));
+    report(operation, outcome);
+    return outcome;
+  }
+  const [listing, field] = await Promise.all([
+    followUp("listing", isPending => refreshListing(context, isPending)),
+    followUp("field", () => useField ? applyField(context, path) : {status: "skipped"})
+  ]);
   return {listing, field};
 }
