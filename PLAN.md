@@ -12,11 +12,11 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 - [x] Verify the four native views in Chromium fixtures, including rerenders, activating a different row from the selection, keyboard and drag behavior, ineligible sources, folders, permissions, player visibility, standalone and two-tile callers. Ten tests passed at `b452107`.
 - [x] Preserve tile A’s original binding across a window move and picker rerender while tile B stays open. The fix passed independent review at `d73d07b`. [Batch 1 evidence](#batch-1-evidence)
 
-### 2. Dialog options and preferences
+### 2. Dialog options and preferences · one review finding open
 
-- [ ] Show the exact source and sibling paths in both locales. Derive the preview from the captured storage directory and basename, replacing only the final WebP suffix. Preserve any URL encoding in the source path.
-- [ ] Default to **Smaller file** (ETC1S) with mipmaps and field use checked. Offer **Higher detail** (UASTC) and allow mipmaps to be cleared with either preset.
-- [ ] Persist each edit in order per GM per world. Close before Convert, reopen, restore defaults and reopen again. Check two GMs in one world, one GM across worlds, and a visible error if a preference write fails. A standalone picker disables field use with a reason and preserves the saved choice.
+- [ ] Show the exact source and sibling paths in both locales. Derive the preview from the captured storage directory and basename, replacing only the final WebP suffix. Preserve any URL encoding in the source path. Review found that the sibling preview still displays URL escapes in directory names.
+- [x] Default to **Smaller file** (ETC1S) with mipmaps and field use checked. Offer **Higher detail** (UASTC) and allow mipmaps to be cleared with either preset.
+- [x] Persist each edit in order per GM per world. Close before Convert, reopen, restore defaults and reopen again. Check two GMs in one world, one GM across worlds, and a visible error if a preference write fails. A standalone picker disables field use with a reason and preserves the saved choice. [Batch 2 evidence](#batch-2-evidence)
 
 ### 3. Bundled worker
 
@@ -52,3 +52,9 @@ The planner commits tested changes and requests a fresh review for each batch. R
 Tested commit `b452107` on Foundry 14.371-shaped browser fixtures. All ten Chromium tests passed, including native keyboard activation, click and drag behavior, rerenders, picker identity with two tile sheets, English and Russian labels, and Dynamic Token Mask hit targets. Manifest paths and language keys, JavaScript syntax, whitespace and knowledge checks passed. An independent fixture rendered all four installed native picker body templates. No module deployment or live acceptance run took place.
 
 Independent review of `a9abab1..b452107` found a field-binding issue. Open a tile's picker, move the still-open tile sheet into a detached window, then activate the WebP row. In the reviewer's Chromium reproduction the original field was still connected and associated with the picker, but the adapter returned no binding after the move. The approved fix captures the binding on first render and checks the original field, form and picker again on activation. Both new Chromium regressions failed at `e0ea010`. At `d73d07b`, the detached-window check kept tile A’s binding through a rerender with tile B open, and the replacement and standalone checks returned no binding. All 12 tests passed. The independent reviewer reran the suite and reported no findings.
+
+## Batch 2 evidence
+
+All 16 Chromium fixture tests passed at `134ed54`. They exercised both locales, a mixed-case WebP suffix with an encoded space and percent sign, queued edits across immediate close and reopen, Restore defaults, standalone field availability and recovery from a preference write failure. The settings fixture exercised two GM identities in one world and the same GM identity in two worlds. The installed Foundry 14.371 settings implementation stores user-scoped records by user ID in the active world's settings collection. Live module acceptance is tracked in batch 6.
+
+Independent review of `de2f4f9..134ed54` found one issue. For a folder named `GM Assets`, the sibling preview showed `maps/GM%20Assets/Inn Yard.ktx2`. Foundry returns an encoded directory and a decoded row basename. The native picker decodes the directory for display. The proposed fix decodes the directory for the sibling preview while retaining the exact source path and captured storage target. The regression should include a space and a literal percent in the directory name. The reviewer also rerendered the dialog and observed the selected preset and one save per edit.
