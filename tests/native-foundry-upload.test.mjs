@@ -4,7 +4,7 @@ import {createServer} from "node:http";
 import {once} from "node:events";
 import {join} from "node:path";
 import {test} from "node:test";
-import {fixture} from "./picker-fixture.mjs";
+import {fixture, loadInstalledFilePicker} from "./picker-fixture.mjs";
 import {foundryWorld} from "./foundry-world-fixture.mjs";
 import {webp, etc1s} from "./texture-fixtures.mjs";
 
@@ -41,25 +41,11 @@ async function openPicker(t, {origin, data, root, signIn}, {role, permissions, i
     reads.push(route.request().url());
     await route.fulfill({contentType: "image/webp", body: await readFile(filePath)});
   });
-  await page.route("**/client/applications/apps/file-picker.mjs", route => route.fulfill({
-    contentType: "text/javascript", path: join(root, "client/applications/apps/file-picker.mjs")
-  }));
+  await loadInstalledFilePicker(page, root);
   // The UI shell and socket transport are fixtures. The listing comes from the same
   // local backend that processed the upload, with Foundry's own encoded client paths.
   await page.exposeFunction("listAssets", (target, options) => config.files.storages.data.getFiles({target, ...options}));
   await page.evaluate(async ({directory, source, id, name}) => {
-    const imports = {
-      "/client/applications/api/application.mjs": "data:text/javascript,export default class {}",
-      "/client/applications/api/handlebars-application.mjs": "data:text/javascript,export default base=>base",
-      "/client/applications/ux/search-filter.mjs": "data:text/javascript,export default class {}",
-      "@common/constants.mjs": "data:text/javascript,export const FILE_PICKER_PUBLIC_DIRS=[]"
-    };
-    const map = document.createElement("script");
-    map.type = "importmap";
-    map.textContent = JSON.stringify({imports});
-    document.head.append(map);
-    const {default: FilePicker} = await import("/client/applications/apps/file-picker.mjs");
-    window.CONFIG = {ux: {FilePicker}};
     window._loc = key => key;
     foundry.utils.getRoute = path => `/foundry/${path}`;
     foundry.utils.HttpError = class extends Error {};
@@ -68,7 +54,7 @@ async function openPicker(t, {origin, data, root, signIn}, {role, permissions, i
       if (event !== "manageFiles") throw Error("Unexpected socket event");
       listAssets(target, options).then(callback);
     }};
-    picker.constructor = FilePicker;
+    picker.constructor = CONFIG.ux.FilePicker;
     picker.target = directory;
     picker.rendered = true;
     picker.render = window.render;

@@ -4,6 +4,7 @@ const FILE_ROW = 'section[data-files] .files-list > li[data-file][data-action="p
 const ACTION = "ktx2-picker-action";
 const LISTING_REPLY_MS = 15_000;
 const originalBindings = new WeakMap();
+const currentDirectBindings = new WeakMap();
 
 function canConvert(picker) {
   return game.ready && game.user?.isGM === true && picker.activeSource === "data" && picker.canUpload;
@@ -15,7 +16,10 @@ function captureBinding(picker, document) {
   const field = picker.field ?? Array.from(document.querySelectorAll("file-picker"))
     .find(element => element.picker === picker);
   const form = field?.form;
-  return field?.isConnected && form?.isConnected ? {field, form, direct} : null;
+  const binding = field?.isConnected && form?.isConnected ? {field, form, direct} : null;
+  // fromButton creates a picker per invocation. Only its first render claims the field.
+  if (direct) currentDirectBindings.set(field, binding);
+  return binding;
 }
 
 function liveBinding(picker) {
@@ -24,7 +28,9 @@ function liveBinding(picker) {
   const {field, form, direct} = binding;
   if (!field.isConnected || !form.isConnected || field.form !== form || field.ownerDocument.defaultView?.closed !== false) return null;
 
-  const samePicker = direct ? picker.field === field : !picker.field && field.picker === picker;
+  const samePicker = direct
+    ? picker.field === field && currentDirectBindings.get(field) === binding
+    : !picker.field && field.picker === picker;
   return samePicker ? {field, form} : null;
 }
 

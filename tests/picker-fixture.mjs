@@ -1,4 +1,5 @@
 import {readFile} from "node:fs/promises";
+import {join} from "node:path";
 import {after, before} from "node:test";
 import {chromium} from "playwright";
 
@@ -10,6 +11,28 @@ let browser;
 
 before(async () => { browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH}); });
 after(async () => { await browser?.close(); });
+
+// Use the installed caller and its handlers with a fixture ApplicationV2 shell.
+export async function loadInstalledFilePicker(page, installRoot) {
+  const path = "/client/applications/apps/file-picker.mjs";
+  await page.route("**" + path, route => route.fulfill({
+    contentType: "text/javascript", path: join(installRoot, path)
+  }));
+  await page.evaluate(async path => {
+    const imports = {
+      "/client/applications/api/application.mjs": "data:text/javascript,export default class { constructor(options) { this.options = options } }",
+      "/client/applications/api/handlebars-application.mjs": "data:text/javascript,export default base=>base",
+      "/client/applications/ux/search-filter.mjs": "data:text/javascript,export default class {}",
+      "@common/constants.mjs": "data:text/javascript,export const FILE_PICKER_PUBLIC_DIRS=[]"
+    };
+    const map = document.createElement("script");
+    map.type = "importmap";
+    map.textContent = JSON.stringify({imports});
+    document.head.append(map);
+    const {default: FilePicker} = await import(path);
+    window.CONFIG = {ux: {FilePicker}};
+  }, path);
+}
 
 export async function fixture(t, {mode = "details", locale = "en", isGM = true, origin = "http://fixture.test", beforeClose} = {}) {
   const page = await browser.newPage();
@@ -140,7 +163,7 @@ export async function fixture(t, {mode = "details", locale = "en", isGM = true, 
       if (row) window.selected = row.dataset.path;
     });
     element.querySelectorAll("[data-file]").forEach(row => row.addEventListener("dragstart", () => window.drags++));
-    window.render = () => hooks.get("renderFilePicker")(picker, element);
+    window.render = (app = picker) => hooks.get("renderFilePicker")(app, app.element);
     render();
   }, {manifest, mode, strings, isGM, readPath});
   for (const path of manifest.styles) await page.addStyleTag({url: "/" + path});

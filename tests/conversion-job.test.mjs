@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {test} from "node:test";
-import {fixture} from "./picker-fixture.mjs";
+import {fixture, loadInstalledFilePicker} from "./picker-fixture.mjs";
 
 const directory = "maps/GM%20Assets/%2520";
 const uuid = "5b771946-9c60-49ef-8098-e8f481244d3b";
@@ -134,6 +134,81 @@ async function startDelayedUpload(page) {
   await page.evaluate(() => workerReply());
   await page.waitForFunction(() => uploads.length === 1);
 }
+
+async function directPickerJob(t) {
+  const {page} = await jobFixture(t);
+  await loadInstalledFilePicker(page, process.env.FOUNDRY_INSTALL);
+  await page.evaluate(source => {
+    const FilePicker = CONFIG.ux.FilePicker;
+    foundry.utils.isElementInstanceOf = (element, tag) => element.localName === tag;
+    foundry.utils.isSubclass = (type, base) => type === base || type.prototype instanceof base;
+    game.data = {files: {storages: ["data"]}};
+    game.user.can = permission => permission === "FILES_UPLOAD";
+    window.CONST = {IMAGE_FILE_EXTENSIONS: {webp: "image/webp"}};
+    Object.assign(FilePicker, picker.constructor);
+
+    const form = fieldA.form;
+    const input = document.createElement("input");
+    input.name = "texture";
+    input.value = source;
+    input.addEventListener("change", () => selections.push(input.value));
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.target = input.name;
+    button.dataset.type = "image";
+    form.append(input, button);
+
+    const template = picker.element;
+    template.remove();
+    template.removeAttribute("id");
+    const file = document.createElement("input");
+    file.name = "file";
+    template.append(file);
+    window.openDirectPicker = () => {
+      const app = FilePicker.fromButton(button);
+      app.element = template.cloneNode(true);
+      document.body.append(app.element);
+      app.rendered = true;
+      app.render = () => render(app);
+      app.close = () => { app.rendered = false; app.element.remove(); };
+      app.render();
+      return app;
+    };
+    picker = openDirectPicker();
+    picker.element.id = "picker";
+  }, source.slice("/foundry/".length));
+  await startDelayedUpload(page);
+  return page;
+}
+
+const installedPicker = {skip: !process.env.FOUNDRY_INSTALL && "set FOUNDRY_INSTALL to the 14.371 application directory"};
+
+test("fromButton replacement keeps B's native selection when A rerenders and its upload confirms", installedPicker, async t => {
+  const page = await directPickerJob(t);
+  const selected = await page.evaluate(async () => {
+    const b = openDirectPicker();
+    const {actions, form} = CONFIG.ux.FilePicker.DEFAULT_OPTIONS;
+    const row = b.element.querySelector('[data-path="maps/other.webp"]');
+    await actions.pickFile.call(b, null, row);
+    await form.handler.call(b, {target: b.element});
+    return b.field.value;
+  });
+  assert.equal(selected, "maps/other.webp");
+  await page.evaluate(() => { picker.render(); answer("created"); });
+  await waitForStage(page, "Saved ");
+  assert.deepEqual(await page.evaluate(() => [picker.field.value, selections, uploads.length]),
+    [selected, [selected], 1]);
+  assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes). The original field is unavailable.`);
+});
+
+test("fromButton dismissal preserves the owned field and applies the confirmed path exactly once", installedPicker, async t => {
+  const page = await directPickerJob(t);
+  await page.evaluate(() => { picker.close(); answer("created"); });
+  await waitForStage(page, "Saved ");
+  assert.deepEqual(await page.evaluate(() => [picker.field.value, selections, uploads.length]),
+    [output, [output], 1]);
+  assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes). The original listing is unavailable.`);
+});
 
 test("a dialog without native upload explains the unavailable action and cannot dispatch from the button or form", async t => {
   const page = await fixture(t);
