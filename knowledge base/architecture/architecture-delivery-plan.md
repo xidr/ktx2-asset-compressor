@@ -44,7 +44,7 @@ This trial exercised a candidate final filesystem operation directly. Qualificat
 
 An [offline check](../../tests/host-writer-foundry.test.mjs) exercised the installed 14.371 join route, session middleware, server User class and candidate writer using an in-memory world and document store with disposable files. A missing session, a player granted upload, an assistant GM denied upload, and an authorized GM requesting an out-of-scope sibling each received a denial with zero file changes. Two signed-in fixture GMs sent distinct ETC1S and UASTC payloads to one unused name. One received a creation confirmation, the other a collision. The saved bytes matched the winner, a later collision preserved them, and the WebP remained byte-identical.
 
-The operator requested build and review only. The installed writer revision, real GURPS world sessions, storage integration and pilot checks remain pending.
+All 72 offline tests passed for writer candidate `2a9a5b9`. The 21 writer checks also passed on the same ext4 filesystem as User Data. An independent reviewer reported no findings, reran the writer checks and verified that the Node preload mounted the route on an isolated Foundry Express app. The operator requested build and review only. Installation on the GURPS host, qualification using real world sessions, storage integration and the live pilot remain pending.
 
 ## Bundled encoder qualification
 
