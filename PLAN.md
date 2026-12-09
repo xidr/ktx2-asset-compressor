@@ -6,11 +6,11 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 
 ## Implementation checklist
 
-### 1. Native picker and field capture · in review
+### 1. Native picker and field capture · reviewed
 
 - [x] Wire the GM-only WebP row and English/Russian source preview into the native picker, following Dynamic Token Mask at `8bbcc17`. Recheck eligibility on activation and hand the preview the clicked row’s exact path, basename, source, directory, original picker and optional live field/form binding.
 - [x] Verify the four native views in Chromium fixtures, including rerenders, activating a different row from the selection, keyboard and drag behavior, ineligible sources, folders, permissions, player visibility, standalone and two-tile callers. Ten tests passed at `b452107`.
-- [ ] Resolve the detached-window binding finding and pass independent review. The maintainer approved the fix and a regression with tile B still open. [Batch 1 evidence](#batch-1-evidence)
+- [x] Preserve tile A’s original binding across a window move and picker rerender while tile B stays open. The fix passed independent review at `d73d07b`. [Batch 1 evidence](#batch-1-evidence)
 
 ### 2. Dialog options and preferences
 
@@ -48,4 +48,4 @@ The planner commits tested changes and requests a fresh review for each batch. R
 
 Tested commit `b452107` on Foundry 14.371-shaped browser fixtures. All ten Chromium tests passed, including native keyboard activation, click and drag behavior, rerenders, picker identity with two tile sheets, English and Russian labels, and Dynamic Token Mask hit targets. Manifest paths and language keys, JavaScript syntax, whitespace and knowledge checks passed. An independent fixture rendered all four installed native picker body templates. No module deployment or live acceptance run took place.
 
-Independent review of `a9abab1..b452107` found one outstanding field-binding issue. Open a tile's picker, move the still-open tile sheet into a detached window, then activate the WebP row. In the reviewer's Chromium reproduction the original field was still connected and associated with the picker, but the adapter returned no binding after the move. The maintainer approved the correction. Retain the original binding from the first picker render, revalidate its field/form/picker on activation, and cover a moved tile A while tile B remains open.
+Independent review of `a9abab1..b452107` found a field-binding issue. Open a tile's picker, move the still-open tile sheet into a detached window, then activate the WebP row. In the reviewer's Chromium reproduction the original field was still connected and associated with the picker, but the adapter returned no binding after the move. The approved fix captures the binding on first render and checks the original field, form and picker again on activation. Both new Chromium regressions failed at `e0ea010`. At `d73d07b`, the detached-window check kept tile A’s binding through a rerender with tile B open, and the replacement and standalone checks returned no binding. All 12 tests passed. The independent reviewer reran the suite and reported no findings.
