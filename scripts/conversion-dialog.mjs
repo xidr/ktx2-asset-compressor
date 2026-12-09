@@ -3,7 +3,7 @@ import {DEFAULT_OPTIONS, readPreferences, savePreferences} from "./preferences.m
 export function openConversionDialog({path, directory, name, picker, binding}) {
   const document = picker.element.ownerDocument;
   const filename = name.replace(/\.webp$/i, ".ktx2");
-  const sibling = directory ? directory.replace(/\/$/, "") + "/" + filename : filename;
+  const sibling = directory ? decodeURIComponent(directory).replace(/\/$/, "") + "/" + filename : filename;
   const content = document.createElement("div");
   content.innerHTML = `
     <dl>

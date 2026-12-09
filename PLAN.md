@@ -14,7 +14,7 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 
 ### 2. Dialog options and preferences · one review finding open
 
-- [ ] Show the exact source and sibling paths in both locales. Derive the preview from the captured storage directory and basename, replacing only the final WebP suffix. Preserve any URL encoding in the source path. Review found that the sibling preview still displays URL escapes in directory names.
+- [ ] Show the exact source and sibling paths in both locales. Derive the preview from the captured storage directory and basename, replacing only the final WebP suffix. Approved review fix: decode the directory once for display, preserve the encoded source and storage target, and test spaces and a literal percent in the folder name.
 - [x] Default to **Smaller file** (ETC1S) with mipmaps and field use checked. Offer **Higher detail** (UASTC) and allow mipmaps to be cleared with either preset.
 - [x] Persist each edit in order per GM per world. Close before Convert, reopen, restore defaults and reopen again. Check two GMs in one world, one GM across worlds, and a visible error if a preference write fails. A standalone picker disables field use with a reason and preserves the saved choice. [Batch 2 evidence](#batch-2-evidence)
 

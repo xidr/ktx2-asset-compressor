@@ -372,15 +372,18 @@ test("a failed preference save reports the failure and later edits still persist
   assert.deepEqual(await choices(page), {...defaults, useField: false});
 });
 
-test("the output uses the storage directory and basename while the read path retains its URL encoding", async t => {
+test("the output preview decodes the storage directory once and preserves the basename and source URL", async t => {
   const page = await fixture(t);
-  const source = "/foundry/maps/50%25%20Keep.webp.WeBp";
-  await page.evaluate(source => {
+  const directory = "maps/GM%20Assets/%2520";
+  const source = `/foundry/${directory}/50%25%20Keep.webp.WeBp`;
+  await page.evaluate(({source, directory}) => {
+    picker.target = directory;
     const row = picker.element.querySelector('[data-name="An Inn.WeBp"]');
     row.dataset.name = "50% Keep.webp.WeBp";
     row.dataset.path = source;
     render();
-  }, source);
+  }, {source, directory});
   await page.getByRole("button", {name: "Convert 50% Keep.webp.WeBp to KTX2"}).click();
-  assert.deepEqual(await page.locator("dialog dd").allTextContents(), [source, "maps/50% Keep.webp.ktx2"]);
+  assert.deepEqual(await page.locator("dialog dd").allTextContents(), [source, "maps/GM Assets/%20/50% Keep.webp.ktx2"]);
+  assert.equal(await page.evaluate(() => picker.target), directory);
 });
