@@ -39,7 +39,7 @@ Follow the [feature requirements](knowledge%20base/features/convert-a-webp-from-
 - [x] Identify the operator’s GURPS test instance for qualification. The 14.371 world manifest under the development host’s User Data identifies `gurps-4e-x-test` and system `gurps-4e-x`.
 - [x] Build and independently review the host writer candidate for that instance. The opt-in candidate at `2a9a5b9` is separate from the module’s entry points. [Candidate evidence](knowledge%20base/architecture/architecture-delivery-plan.md#writer-qualification-observations-on-2026-12-09)
 - [x] Withdraw the host rollout when the maintainer required installation through the module alone. The candidate was never installed. [Live preparation](knowledge%20base/architecture/architecture-delivery-plan.md#live-qualification-preparation)
-- [ ] Resolve the module-only save contract with the architect. Keep production Convert disabled until an accepted storage path meets its guarantees.
+- [x] Apply the accepted UUID sibling decision at `8d5af26`. Each dialog captures a fresh random UUID at preview. Upload the fixed filename once through the signed-in GM’s native FilePicker. The maintainer accepts replacement if identical generated names race past Foundry’s check.
 - [ ] Verify and integrate the accepted path through the dialog. Exercise authorized and denied writes, occupied names, two GMs sending distinct bytes, source preservation, mixed-case extensions, encoded spaces and an output larger than its source. Compare the preview, returned path, listing and stored bytes. Recheck zero uploads after cancellation and zero retries or field changes after an ambiguous reply. Only confirmed creation can reach the original live field, form and picker.
 
 ### 6. Live Foundry VTT checks
