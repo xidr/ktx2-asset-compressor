@@ -5,6 +5,7 @@ const ACTION = "ktx2-picker-action";
 const PICKER_REPLY_MS = 15_000;
 const originalBindings = new WeakMap();
 const currentDirectBindings = new WeakMap();
+const latestListingRefresh = new WeakMap();
 
 function canConvert(picker) {
   return game.ready && game.user?.isGM === true && picker.activeSource === "data" && picker.canUpload;
@@ -73,12 +74,16 @@ export function renderPicker(picker, element, openDialog) {
 async function refreshListing({picker, source, directory}, isPending) {
   const relevant = () => picker.rendered && picker.activeSource === source && picker.target === directory;
   if (!relevant()) return {status: "unavailable"};
+  const refresh = Symbol();
+  latestListingRefresh.set(picker, refresh);
   // Instance browse navigates (and can reopen the picker). Only replace the listing if
   // this picker still shows the captured directory when the native browse reply arrives.
   const result = await picker.constructor.browse(source, directory, {
     type: picker.type, extensions: picker.extensions, wildcard: false
   });
-  if (!isPending() || !relevant() || result.target !== directory) return {status: "unavailable"};
+  if (!isPending() || latestListingRefresh.get(picker) !== refresh || !relevant() || result.target !== directory) {
+    return {status: "unavailable"};
+  }
   picker.result = result;
   await picker.render();
   return {status: "refreshed"};

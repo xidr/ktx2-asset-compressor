@@ -117,7 +117,7 @@ export async function fixture(t, {mode = "details", locale = "en", isGM = true, 
           button.dataset.action = spec.action;
           button.disabled = Boolean(spec.disabled);
           button.textContent = spec.label === "APPLICATION.ACTIONS.Close" ? "Close" : game.i18n.localize(spec.label);
-          button.onclick = event => this._onSubmit(button, event);
+          button.onclick = event => (this.submission = this._onSubmit(button, event));
           form.append(button);
         }
         this.element.replaceChildren(frameClose, form);

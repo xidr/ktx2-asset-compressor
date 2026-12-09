@@ -79,7 +79,7 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
           window.workerOptions = {preset, mipmaps};
           window.workerPixels = source.byteLength;
           // Even after terminate(), a deliberately late test reply can reach the old handler.
-          window.workerReply = () => this.onmessage({data: {bytes: Uint8Array.of(11, 22, 33).buffer}});
+          window.workerReply = (bytes = [11, 22, 33]) => this.onmessage({data: {bytes: Uint8Array.from(bytes).buffer}});
           window.workerError = () => this.onmessage({data: {error: {stage: "encode", message: "Encoder failed"}}});
         }
         terminate() { window.terminated++; }
@@ -499,6 +499,81 @@ test("confirmed creation reports both stalled picker deadlines and ignores their
   assert.equal(await status(page).textContent(), report);
   assert.deepEqual(await page.evaluate(() => [uploads.length, browses.length, renders, selections]), [1, 1, 1, [output]]);
 });
+
+for (const samePicker of [true, false]) {
+  const name = samePicker ? "older browse cannot hide a newer confirmed conversion in the same picker"
+    : "out-of-order conversion browses refresh different pickers independently";
+  test(name, async t => {
+    const {page} = await jobFixture(t, {bound: false});
+    const otherUUID = "09f71ed5-46fa-43b6-84d0-ce15055b21cb";
+    const paths = [output, output.replace(uuid, otherUUID)];
+    const payloads = [[11, 22, 33], [44, 55, 66, 77]];
+    await page.evaluate(samePicker => {
+      window.jobs = [];
+      picker.constructor.browse = (source, target) => new Promise(resolve => {
+        const result = {target, files: [...files.keys()]};
+        browses.push({source, target, reply: () => resolve(result)});
+      });
+      picker.render = function () {
+        const list = this.element.querySelector(".files-list");
+        const template = list.firstElementChild;
+        list.replaceChildren(...this.result.files.map(path => {
+          const row = template.cloneNode(false);
+          row.dataset.path = path;
+          row.textContent = row.dataset.name = decodeURIComponent(path.split("/").pop());
+          return row;
+        }));
+        render(this);
+      };
+      window.secondPicker = picker;
+      if (!samePicker) {
+        window.secondPicker = {...picker, element: picker.element.cloneNode(true)};
+        secondPicker.element.id = "second-picker";
+        document.body.append(secondPicker.element);
+        render(secondPicker);
+      }
+    }, samePicker);
+
+    for (const [i, path] of paths.entries()) {
+      const id = (i === 0 || samePicker) ? "picker" : "second-picker";
+      await page.evaluate(uuid => { crypto.randomUUID = () => uuid; window.workerReply = undefined; }, [uuid, otherUUID][i]);
+      await page.locator(`#${id} [data-name="tile:50% Keep.webp.WeBp"] button`).click();
+      const dialog = page.locator("dialog").nth(i);
+      assert.equal(await dialog.locator('[data-path="sibling"]').textContent(), decodeURIComponent(path));
+      await dialog.locator('[data-action="convert"]').click();
+      await page.waitForFunction(() => window.workerReply);
+      await page.evaluate(bytes => workerReply(bytes), payloads[i]);
+      await page.waitForFunction(count => uploads.length === count, i + 1);
+      await page.evaluate(() => { jobs.push(dialog); answer("created"); });
+      await page.waitForFunction(count => browses.length === count, i + 1);
+    }
+
+    async function settleBrowse(i) {
+      await page.evaluate(async i => { browses[i].reply(); await jobs[i].submission; }, i);
+    }
+    async function checkListing(app, expected) {
+      const installed = await page.evaluate(app => window[app].result, app);
+      const id = await page.evaluate(app => window[app].element.id, app);
+      const visible = await page.locator(`#${id} .files-list > [data-file]:visible`).evaluateAll(rows => rows.map(row => row.dataset.path));
+      assert.deepEqual({installed, visible}, {installed: {target: directory, files: expected}, visible: expected});
+    }
+
+    const both = [source, plain, ...paths];
+    await settleBrowse(1);
+    await checkListing("secondPicker", both);
+    await settleBrowse(0);
+    await checkListing("secondPicker", both);
+    if (!samePicker) await checkListing("picker", [source, plain, paths[0]]);
+    assert.deepEqual(await page.evaluate(() => browses.map(({source, target}) => [source, target])),
+      [["data", directory], ["data", directory]]);
+    assert.deepEqual(await page.evaluate(() => uploads.map(({destination, bytes}) => [destination.path, bytes])),
+      paths.map((path, i) => [path, payloads[i]]));
+    const saved = paths.map((path, i) => `Saved ${path} (${payloads[i].length} bytes).`);
+    const reports = await page.getByRole("status").allTextContents();
+    assert.ok(reports[0].startsWith(saved[0]), reports[0]);
+    assert.equal(reports[1], saved[1]);
+  });
+}
 
 test("silent listing acknowledgement preserves confirmed creation and ignores its late result", async t => {
   const {page} = await jobFixture(t, {locale: "ru"});
