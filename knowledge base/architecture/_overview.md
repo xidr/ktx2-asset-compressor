@@ -14,7 +14,7 @@ The module adds a native File Picker row action, encodes a static WebP in the GM
 
 | Reader's question | Start here |
 |---|---|
-| Where does the shipped conversion diverge from its contracts? | [WebP conversion architecture audit](2026-12-09-conversion-conformance-audit.md) |
+| Which picker conformance findings were fixed and how were they checked? | [WebP conversion architecture audit](2026-12-09-conversion-conformance-audit.md) |
 | Which findings remain from the WebP conversion design review? | [WebP conversion design review](2026-12-09-webp-conversion-design-review.md) |
 | What is this package and where does it meet Foundry or another package? | [Current system or module map](current-system-map.md) |
 | Which component owns a behavior, and who calls it? | [Component boundaries](component-boundaries.md) |
@@ -39,7 +39,7 @@ Follow a workflow to the component that delivers its contract. Level 4 shows how
 
 ## Verified starting points
 
-The isolated native-upload checks and the Foundry 14.371 GM/player pilot passed. The [audit at `b05e061`](2026-12-09-conversion-conformance-audit.md) identifies three open cases after upload confirmation.
+The isolated native-upload checks and the Foundry 14.371 GM/player pilot passed. The three post-upload findings at `b05e061` are closed on the task branch. [Fixes and caller verification](2026-12-09-conversion-conformance-audit.md#fixes-and-caller-verification)
 
 | Task or behavior | Status and revision | Entry points and owner | Evidence and gaps |
 |---|---|---|---|

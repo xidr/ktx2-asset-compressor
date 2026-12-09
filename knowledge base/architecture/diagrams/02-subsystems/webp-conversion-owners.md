@@ -21,8 +21,9 @@ flowchart TD
     Upload -->|Preview, then native success path or failure outcome| Job
     Upload -->|Send captured destination and bytes as GM| Writer[Native Foundry FilePicker upload]
     Writer -->|Check permission and name before placement| Data[Local User Data]
-    Job -->|After matching reply to preview, refresh and optionally apply path| Picker
-    Picker -->|Field and listing outcomes| Job
+    Job -->|On matching confirmation show saved path and encoded size, allow Close| GM[GM]
+    Job -->|Refresh listing and optionally apply confirmed path| Picker
+    Picker -->|Independent listing and field outcomes as each settles| Job
 ```
 
-See the [component responsibilities and accepted options](../../component-boundaries.md) for the installed picker precedent and native Foundry integration points. Exercise the components together through the [tile conversion workflow](../03-workflows/convert-one-webp.md). The [live module pilot](../03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09) verified the tile path. The [audit](../../2026-12-09-conversion-conformance-audit.md) records three picker follow-up gaps.
+See the [component responsibilities and accepted options](../../component-boundaries.md) for the installed picker precedent and native Foundry integration points. Exercise the components together through the [tile conversion workflow](../03-workflows/convert-one-webp.md). The [live module pilot](../03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09) verified the tile path. The [audit](../../2026-12-09-conversion-conformance-audit.md#fixes-and-caller-verification) records the fixes and offline caller checks.

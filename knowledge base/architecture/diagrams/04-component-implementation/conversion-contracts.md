@@ -15,42 +15,42 @@ tags: [architecture, file-picker, ktx2, conversion]
 | Open from row · native picker render and row activation | On eligible GM WebP rows in writable User Data, bind one control per row. Recheck eligibility on activation. Capture the row’s exact read path, storage source and directory, originating picker and optional live field binding. Preserve native keyboard activation, selection and dragging. | Exercise list, thumbnail, tile and image views, rerender, and click a row other than the selected one. Open a standalone picker and two tile sheets. Players have no action. |
 | Load, change and restore options · dialog | Return effective preset, mipmaps and field-use choices. Save deliberate edits on change and preserve their order across rapid edits and reopen. Restore the original values and persist them. If a preference write fails, tell the GM. For a new GM in a world or after Restore defaults, use ETC1S with mipmaps and field use checked. Offer UASTC and allow mipmaps to be cleared. Disable an unavailable target in this dialog without saving a change to that preference. | Edit, close before Convert, reopen, restore, reopen again. Check field use survives a visit to a standalone picker. Verify two GMs in one world can use different values and one GM’s edits in one world leave the other world’s values intact. |
 | Run conversion · Convert button | Capture one immutable request per submission and claim it before asynchronous work. Read from the captured path, dispatch encoding, then submit the resulting bytes for the previewed destination. Emit stage and measured progress when available, otherwise indeterminate progress. Release temporary buffers and worker resources on completion or failure. | Double-submit and browse elsewhere during encoding. Verify one upload request, the original directory, responsive picker, stage-specific read/encode/upload errors and no selection on an unconfirmed upload. |
-| Close a running dialog · GM | During encoding, claim cancellation before worker cleanup and suppress late replies. Claim the upload stage at dispatch. From then on keep the dialog open through cleanup and the final report. | Exercise close on both sides of dispatch with a delayed worker or upload reply. Verify the request count, file and field outcomes, and GM message. [Workflow checks](../03-workflows/convert-one-webp.md#closing-a-running-dialog) |
+| Close a running dialog · GM | During encoding, claim cancellation before worker cleanup and suppress late replies. Claim the upload stage at dispatch. Hold Close until the upload outcome is displayed. A matching reply makes the saved report dismissible before picker work begins. | Exercise close on both sides of dispatch with a delayed worker or upload reply. Verify the request count, file and field outcomes, and GM message. [Workflow checks](../03-workflows/convert-one-webp.md#closing-a-running-dialog) |
 | Encode · running job | Accept WebP bytes and captured encoding choices. Validate the container and reject animation before decoding. Use the bundled, pinned Basis Universal encoder in a worker. Return KTX2 bytes or the failed stage and reason. Preserve dimensions, orientation and transparency at the base level. The worker has no storage or form responsibilities. | Check a static asymmetric transparent fixture, malformed data, animated WebP and encoder failure. Inspect the KTX2 for ETC1S and UASTC with mipmaps both on and off. Verify lower-resolution levels when enabled and only the base level when disabled. |
 | Preview destination and upload · dialog and running job | Generate one cryptographically random UUID for this conversion. Replace the final WebP suffix with `-<uuid>.ktx2` in the captured User Data directory. Retain the source read path separately. Freeze the destination before preview. Submit those bytes once with the previewed filename through native FilePicker upload. The adapter returns the native success path. The dialog compares it to the frozen preview before calling the picker and reports the encoded payload’s byte length. Preserve a known rejection reason. For missing, ambiguous or mismatched replies report creation unconfirmed. | Use a mixed-case suffix and an encoded space. Compare preview, submitted filename and returned path. Exercise two GMs with distinct and forced-identical names, occupied targets, permission denial and a lost reply. [Native upload checks](../03-workflows/convert-one-webp.md#native-upload-checks) |
-| Finish in picker · dialog after confirmed upload | Refresh the relevant live listing. Independently, if requested, use native selection on the original binding after rechecking field, form and picker identity. Return refresh and field outcomes separately. A closed or replaced field yields an unavailable result. The dialog retains the saved path and size through either follow-up error. | Close the original sheet while a second tile is open. Simulate a refresh failure. Confirm one upload, accurate reporting and an untouched second form. Save or dismiss the first sheet in separate checks and reopen the document. |
+| Finish in picker · dialog after confirmed upload | Refresh the relevant live listing. Independently, if requested, use native selection on the original binding after rechecking field, form and picker identity. Report each outcome as it settles within its own 15-second deadline. A closed or replaced field yields an unavailable result. The dialog retains the saved path and size through either follow-up error. | Close the original sheet while a second tile is open. Simulate a refresh failure. Confirm one upload, accurate reporting and an untouched second form. Save or dismiss the first sheet in separate checks and reopen the document. |
 
 ## Conversion result
 
 ### Applying a confirmed path in the picker
 
-**Traced at `b05e061` on Foundry 14.371.** For the native tile element, the dialog checks the upload reply against the preview and calls the picker with the originating context, confirmed path and field-use choice captured on Convert. The dialog waits for the listing and field outcomes before displaying the saved path and encoded size. [Dialog caller](../../../../scripts/conversion-dialog.mjs) · [Picker implementation](../../../../scripts/file-picker.mjs) · [Live tile pilot](../03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
+**Traced at `25e59b1` on Foundry 14.371.** The dialog compares the upload reply with the frozen preview. On a match it displays the path and encoded byte count, leaves the upload stage and allows Close. It calls `finishInPicker(context, path, useField, report)` with the original context and the choice captured on Convert. [Dialog caller](../../../../scripts/conversion-dialog.mjs) · [Picker implementation](../../../../scripts/file-picker.mjs)
 
 ```mermaid
 flowchart TD
-    Call["Tile picker adapter<br/>finishInPicker(context, path, useField)"] --> Listing{"Original picker still showing<br/>the source directory?"}
-    Listing -->|Yes| Refresh["Browse captured directory<br/>Recheck picker and directory on reply"]
-    Listing -->|No| Skip["Record listing unavailable"]
-    Refresh -->|Still relevant| Render["Install listing and await render"]
-    Refresh -->|Moved or closed| Skip
-    Refresh -->|Browse failed or timed out| Choice{"Use original field?"}
-    Render -->|Rendered or threw| Choice
-    Skip --> Choice
-    Choice -->|No| Off["Field skipped"]
-    Choice -->|Yes| Identity{"Same connected field,<br/>original form and picker instance?"}
-    Identity -->|"No · tile A closed, B still open"| Gone["Field unavailable<br/>Leave tile B untouched"]
-    Identity -->|Yes| Select["Apply confirmed path once<br/>through native selection"]
-    Select -->|Success| Applied["Field applied"]
-    Select -->|Error| Failed["Field error"]
-    Off --> Return["Return listing and field outcomes to dialog"]
-    Gone --> Return
-    Applied --> Return
-    Failed --> Return
+    Start["Dialog displays saved result and allows Close"] --> Picker["Picker adapter starts independent operations"]
+    Picker --> Browse["If picker still shows source and directory,<br/>browse with its type and extensions"]
+    Browse --> Guard{"Newest refresh for this picker, within deadline,<br/>and reply still relevant after any active render?"}
+    Guard -->|Yes| Render["Install listing and request unforced render"]
+    Guard -->|No| Listing["Listing unavailable"]
+    Picker --> Field{"Field use requested?"}
+    Field -->|No| Skip["Field skipped"]
+    Field -->|Yes| Binding{"Same connected field and original form,<br/>still owned by this picker?"}
+    Binding -->|Yes| Apply["Apply confirmed path once through native selection"]
+    Binding -->|No| Gone["Field unavailable"]
+    Render --> Report["Report each outcome to its dialog as it settles"]
+    Browse -->|Unavailable, failure or expiry| Report
+    Apply -->|Applied, failure or expiry| Report
+    Listing --> Report
+    Skip --> Report
+    Gone --> Report
 ```
 
-A settled refresh failure still allows field handling to run. At this revision a stalled render or selection callback can hold the report open, refreshes can finish out of order, and a direct button picker uses a weaker binding check than the native tile element shown here. [Audit and acceptance checks](../../2026-12-09-conversion-conformance-audit.md#implementation-findings)
+**Listing.** A new refresh supersedes the older request on that picker. A connected picker rendering the same directory may finish its transition. The adapter waits via an unforced render and rechecks the deadline, latest request, open state, source and directory before installing the reply. A queued close can therefore finish without reopening the picker. After rendering, the adapter checks that the installed result is still current.
 
-Immediately before selection, verify that the captured field is connected, still belongs to the captured form, and still identifies the same picker that opened the job. A callback held from an old picker or a matching field name in tile B is insufficient. Exercise a failed refresh followed by successful selection, and a successful refresh followed by an unavailable field or selection error. In each case the dialog reports the saved file once. [Field-lifetime decision](../../../decisions/2026-12-09-conversion-field-lifetime.md)
+**Field.** The native tile element identifies its picker. For `FilePicker.fromButton`, the adapter records the direct input’s current owner on each instance’s first render. An older rerender cannot reclaim it. At application the captured field and form must still be connected, in a live window, and bound to the same picker. Dismissing the picker alone can leave a valid field. [Field-lifetime decision](../../../decisions/2026-12-09-conversion-field-lifetime.md)
+
+Each operation has its own 15-second reporting deadline. While the dialog is open, it appends unavailable or failed outcomes to the saved report. Late settlements cannot replace that result or reopen a dismissed dialog. A timeout bounds the wait for native work already in progress. [Caller regressions and limits](../../2026-12-09-conversion-conformance-audit.md#fixes-and-caller-verification)
 
 A confirmed file result survives a failed field callback or listing refresh. An unconfirmed upload cannot select a path or trigger an automatic retry. Finding the name in a later listing cannot establish which request wrote it.
 

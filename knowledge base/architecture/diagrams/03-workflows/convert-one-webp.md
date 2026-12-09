@@ -44,12 +44,18 @@ sequenceDiagram
         Upload-->>Dialog: Created status and reported path
         Dialog->>Dialog: Compare reported path with frozen preview
         alt Paths match
-            Dialog->>Picker: Refresh relevant listing and request optional selection
-            opt Field use checked and original binding still live
-                Picker->>Tile: Apply returned path through native selection
+            Dialog-->>GM: Show saved path and encoded size, allow Close
+            Dialog->>Picker: Start listing and optional field work
+            par Relevant listing
+                Picker->>Picker: Refresh only the latest relevant listing for this picker
+                Picker-->>Dialog: Report listing outcome
+            and Original field
+                opt Field use checked and original binding still live
+                    Picker->>Tile: Apply confirmed path once through native selection
+                end
+                Picker-->>Dialog: Report field outcome
             end
-            Picker-->>Dialog: Listing and field outcomes
-            Dialog-->>GM: Report saved path, encoded size and any follow-up issue
+            Note over Dialog,GM: Append each issue as it arrives while the dialog is open
             opt GM saves the edited tile
                 GM->>Tile: Submit normally to persist texture.src
             end
@@ -87,7 +93,7 @@ Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture chan
 | The GM closes the edited tile sheet without saving | Both files remain in User Data. The stored tile still references the WebP. |
 | The GM saves the edited tile and a player reopens the scene | Foundry loads the tile’s persisted KTX2 path. Other references continue to use their existing assets. |
 
-Closing during encoding cancels the job. Once upload starts, the dialog stays open through the final report. [Dialog ownership](../../component-boundaries.md#closing-the-conversion-dialog)
+Closing during reading or encoding cancels the job. Once upload starts, Close waits for its outcome. On matching confirmation the GM can dismiss the saved report immediately, including while listing or field selection is pending. [Dialog ownership](../../component-boundaries.md#closing-the-conversion-dialog)
 
 [Shipped picker adapter trace](../04-component-implementation/conversion-contracts.md#applying-a-confirmed-path-in-the-picker) · [Level 4 component contracts](../04-component-implementation/conversion-contracts.md)
 
@@ -120,7 +126,7 @@ Exercise the module through the original tile picker on 14.371 local User Data. 
 | Two GMs, same WebP, distinct UUIDs and KTX2 payloads | Both can succeed. Compare each downloaded output with its own payload. Each dialog reports its own path and size. Only the matching confirmation may reach that GM’s original live field. |
 | Pre-occupy the generated name before upload | Native rejection leaves the occupied bytes and field intact. Report the available reason. Count one request, zero retries and zero alternate names. |
 | Force the same UUID in both jobs and model both passing the native existence check | Permit two matching acknowledgements for the same path. Each may apply that path to its own live field. One payload can replace the other. Record both replies and the final bytes without requiring a single winner response or claiming preservation. |
-| Rejection, lost reply after placement, empty reply or wrong returned path | A known rejection reports the available reason. An uncertain reply reports **Creation unconfirmed**, even if the name appears in a later listing. In each case the field stays untouched and there are zero retries. |
+| Rejection, lost reply after placement, empty reply or wrong returned path | A known rejection reports the available reason. An uncertain reply reports **Creation unconfirmed**, even if the name appears in a later listing. Each case triggers zero listing refreshes, field applications or retries. |
 | Optional field and normal save | On matching confirmation, refresh the relevant listing and independently apply the path if requested and the original field, form and picker still match. Exercise refresh failure, standalone picker and original tile closed with another open. Save and dismiss in separate checks, then reopen the tile to verify persistence. |
 
 ### Closing a running dialog
@@ -130,7 +136,7 @@ Use a controllable worker and upload adapter to exercise both sides of dispatch.
 | GM action and timing | File, field and visible result |
 |---|---|
 | Close during encoding, then deliver a late worker reply | The dialog closes and the GM receives one cancellation notice. The worker terminates and its buffers are released. Count zero upload requests. The WebP, destination and original field retain their prior state. |
-| Try to close after dispatch while the upload reply is held, then confirm creation | The dialog stays open showing “Finishing upload.” Repeated close attempts still yield exactly one upload and one sibling. Verify the WebP hash, saved KTX2 bytes and reported path and size. The picker fills the original live field. The stored tile changes only on normal GM save. The job releases resources and the GM can close after the result. |
+| Try to close after dispatch while the upload reply is held, then confirm creation | The dialog stays open showing “Finishing upload.” Repeated close attempts still yield exactly one upload and one sibling. Verify the WebP hash, saved KTX2 bytes and reported path and size. The picker fills the original live field. The stored tile changes only on normal GM save. Hold either picker operation pending and verify the GM can close the saved report while the other operation settles independently. |
 | Repeat confirmed creation with field use cleared, or with the original tile closed while another is open | Both files survive. With field use cleared, the original field keeps its value. With the original tile closed, the other tile stays untouched and the report identifies the unavailable field. In both cases the dialog reports the saved path and size. |
 | Try to close during upload, then return a collision or lose the reply | The dialog stays open until it reports the outcome and releases resources. On collision the existing sibling bytes survive and the GM sees the rejection. For a lost reply, simulate a completed write with no confirmation. The GM sees “creation unconfirmed.” In both cases the original WebP and field retain their values and no automatic retry occurs. |
 | Race close against the worker’s final reply | Exercise both orderings. Close first yields one cancellation and zero uploads. Dispatch first yields one upload and its final report. Each run produces exactly one terminal outcome. |
