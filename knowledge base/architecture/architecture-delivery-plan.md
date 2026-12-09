@@ -15,7 +15,7 @@ The first caller is an existing tile’s native texture picker on Foundry 14.371
 - [x] Integrate the captured preview path with native FilePicker and verify the module-only path on isolated 14.371 local User Data. [Native upload results](#native-upload-integration)
 - [x] Fix filenames that native multipart upload changes and verify that the dialog starts zero uploads for them. [Filename regression](#native-upload-integration)
 - [x] Complete fresh independent review of the filename fix.
-- [ ] Deploy the tested module revision.
+- [x] Deploy the reviewed module to the served checkout at `59dd000` and verify the served upload adapter against the installed file.
 - [ ] Run the designated GM/player pilot. Record the deployed revision, field use, normal tile save or dismissal, player rendering after reload and GM-only controls. [Pilot procedure and acceptance](diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
 
 ## Native upload integration
@@ -68,6 +68,6 @@ The browser worker encoded a 64 × 32 WebP with opaque, semitransparent and tran
 
 ## Designated GM/player pilot
 
-The operator designated Foundry 14.371 world `gurps-4e-x-test`, system `gurps-4e-x`, at `https://foundry-dev.xidriel.me` for the module pilot. Live acceptance awaits deployment of the tested module. Record the deployed module revision and use separate GM and player sessions. [Live acceptance](diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
+The operator designated Foundry 14.371 world `gurps-4e-x-test`, system `gurps-4e-x`, at `https://foundry-dev.xidriel.me` for the module pilot. The GM enabled the module at `59dd000` and accepted Foundry’s reload prompt. The served manifest lists `scripts/main.mjs` and the served upload adapter matches the installed SHA-256. After reload, the world reported the module active with an empty entry-point list and the browser had loaded no compressor entry point. The pilot awaits a Setup administrator relaunch of the designated world. Tile save, dismissal, player rendering and role visibility remain open. [Live acceptance](diagrams/03-workflows/convert-one-webp.md#acceptance-checks)
 
 [Accepted ownership](component-boundaries.md) · [Architecture index](_overview.md)

@@ -87,7 +87,7 @@ Closing during encoding cancels the job. Once upload starts, the dialog stays op
 
 ## Acceptance checks
 
-Live acceptance of the reviewed module in the designated GURPS world awaits deployment. The isolated 14.371 integration covered two independent GM uploads, occupied-name rejection, denied permission and unsupported filenames. The native rendering baseline below used manually selected fixtures. [Integrated results](../../architecture-delivery-plan.md#native-upload-integration) · [Designated pilot](../../architecture-delivery-plan.md#designated-gmplayer-pilot)
+The pilot GM enabled deployed revision `59dd000` in the designated GURPS world. After normal reload, the active world still supplied the old manifest with no module entry point. The GM/player checks await a world relaunch through Foundry Setup. The isolated 14.371 integration covered two independent GM uploads, occupied-name rejection, denied permission and unsupported filenames. The native rendering baseline below used manually selected fixtures. [Integrated results](../../architecture-delivery-plan.md#native-upload-integration) · [Designated pilot](../../architecture-delivery-plan.md#designated-gmplayer-pilot)
 
 | Scenario | Expected result |
 |---|---|
