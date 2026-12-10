@@ -34,6 +34,22 @@ async function focused(page, selector) {
   assert.ok(await page.locator(selector).evaluate(el => el === el.ownerDocument.activeElement), selector);
 }
 
+async function clickHintAndEscape(page, field) {
+  const events = await page.locator(field).evaluateHandle(el => {
+    const events = [];
+    for (const type of ["blur", "focus"]) el.addEventListener(type, () => events.push(type), {once: true});
+    return events;
+  });
+  try {
+    await popup(page).click();
+    await focused(page, field);
+    await page.keyboard.press("Escape");
+    await noHint(page);
+    await focused(page, field);
+    assert.deepEqual(await events.jsonValue(), [], "Click and Escape preserve uninterrupted focus");
+  } finally { await events.dispose(); }
+}
+
 function dialogGeometry(page) {
   return page.locator("dialog, dialog form, dialog [data-setting], dialog :is(button, select, input)")
     .evaluateAll(elements => elements.map(el => el.getBoundingClientRect().toJSON()));
@@ -233,14 +249,78 @@ for (const locale of ["en", "ru"]) {
         if (field === standalone && !rejected) await page.keyboard.press("Tab"); // Enabled mipmaps intervenes.
         await focused(page, field);
         await delayedHint(page, text);
-        await page.keyboard.press("Escape");
-        await noHint(page);
-        await focused(page, field);
+        await clickHintAndEscape(page, field);
       }
       assert.deepEqual(await page.evaluate(() => writes), []);
     });
   }
 }
+
+for (const gap of [0, 4, 20]) {
+  test(`first click reaches the original checkbox with ${gap}px gaps in a short settings viewport`, async t => {
+    const page = await fixture(t);
+    await open(page);
+    await page.setViewportSize({width: 260, height: 64});
+    await page.addStyleTag({content: `
+      dialog[open] {
+        position: fixed; inset: 0; margin: 0; padding: 0; border: 0; overflow: auto;
+        width: auto; height: auto; max-width: none; max-height: none;
+      }
+      dialog form { display: flex; flex-direction: column; gap: ${gap}px; }
+      dialog [data-setting] { flex: none; height: 32px; display: flex; align-items: center; }
+      dialog [data-setting="useField"] { align-items: flex-start; }
+    `});
+    await clock(page);
+    const field = page.locator(selector("mipmaps"));
+    const row = page.locator('[data-setting="mipmaps"]');
+    await row.evaluate(el => el.scrollIntoView({block: "start"}));
+    assert.equal((await row.boundingBox()).y, 0);
+    if (gap === 4) await field.focus();
+    else await field.hover();
+    // In the 4px gap the old tooltip padding spilled onto the next checkbox.
+    const name = gap === 4 ? "useField" : "mipmaps";
+    const target = page.locator(selector(name));
+    const {x, y, width, height} = await target.boundingBox();
+    const point = {x: x + width / 2, y: y + height / 2};
+    const before = await target.isChecked();
+    const description = await row.locator('[data-label="mipmapsHint"]').textContent();
+    await delayedHint(page, description);
+    await page.clock.runFor(1000);
+    const result = await popup(page).evaluate((el, point) => {
+      const box = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return {
+        readable: box.top === 0 && box.bottom <= innerHeight && el.clientHeight
+          >= parseFloat(style.paddingTop) + parseFloat(style.lineHeight) + parseFloat(style.paddingBottom),
+        coversClick: box.left <= point.x && point.x < box.right && box.top <= point.y && point.y < box.bottom,
+        target: el.ownerDocument.elementFromPoint(point.x, point.y)?.name
+      };
+    }, point);
+    assert.deepEqual(result, {readable: true, coversClick: true, target: name});
+    await page.mouse.click(point.x, point.y);
+    assert.equal(await target.isChecked(), !before);
+    assert.deepEqual(await page.evaluate(name => writes.map(value => value[name]), name), [!before]);
+  });
+}
+
+test("a scrollable hint accepts wheel input and a click preserves the focused checkbox through Escape", async t => {
+  const page = await fixture(t);
+  await open(page);
+  await page.addStyleTag({content: ".ktx2-setting-tooltip { max-width: 10rem; max-height: 3rem; }"});
+  await clock(page);
+  const field = selector("mipmaps");
+  await page.locator(field).focus();
+  await page.clock.runFor(1000);
+  const hint = popup(page);
+  await hint.hover();
+  await page.clock.resume();
+  await page.mouse.wheel(0, 40);
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"]')?.scrollTop > 0);
+  await clickHintAndEscape(page, field);
+  await page.keyboard.press("Tab");
+  await focused(page, selector("useField"));
+  assert.deepEqual(await page.evaluate(() => writes), []);
+});
 
 test("pending Escape, target changes, rerender and close cancel hint timers and listeners", async t => {
   const page = await fixture(t);

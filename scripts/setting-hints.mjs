@@ -7,7 +7,8 @@ function verticalPlacement(row, height, blocked, viewportHeight) {
   for (const box of [...blocked, {top: viewportHeight, bottom: viewportHeight}]) {
     const space = Math.min(height, box.top - bottom);
     if (space > 0) {
-      const top = Math.max(bottom, Math.min(row.top, box.top - space));
+      const centered = (row.top + row.bottom - space) / 2;
+      const top = Math.max(bottom, Math.min(centered, box.top - space));
       const distance = Math.max(0, top - row.bottom, row.top - top - space);
       if (space > best.height || (space === best.height && distance < best.distance)) {
         best = {top, height: space, distance};
@@ -41,38 +42,49 @@ export function bindSettingHints(form) {
     const {width, height} = tooltip.getBoundingClientRect();
     gap = undefined;
 
-    // Beside the row, the pointer can move straight between the setting and its hint.
     const dialog = form.closest("dialog") ?? form;
-    const bounds = dialog.getBoundingClientRect();
-    let left;
-    let top = Math.max(0, Math.min((rect.top + rect.bottom - height) / 2, clientHeight - height));
-    const aligned = top + height / 2 >= rect.top && top + height / 2 <= rect.bottom;
-    if (aligned && clientWidth - bounds.right >= width) {
-      left = rect.right;
-    } else if (aligned && bounds.left >= width) {
-      left = rect.left - width;
-    } else {
-      left = Math.max(0, Math.min(rect.left, clientWidth - width));
-      // Find visible vertical space between hit targets. Include the frame and footer
-      // so even a long translation leaves controls available for the first click.
-      const blocked = [...dialog.querySelectorAll(".window-header, [data-setting], button, select, input, a[href]")]
-        .flatMap(el => [...el.getClientRects()])
-        .filter(box => box.right > left && box.left < left + width && box.bottom > 0 && box.top < clientHeight)
-        .sort((a, b) => a.top - b.top);
-      const space = verticalPlacement(rect, height, blocked, clientHeight);
-      if (space.height > 0) {
-        top = space.top;
-        tooltip.style.maxHeight = `${space.height}px`;
-        if (space.distance > 0) {
-          gap = {
-            top: Math.min(rect.bottom, top + space.height), bottom: Math.max(rect.top, top),
-            left: Math.min(rect.left, left), right: Math.max(rect.right, left + width)
-          };
-        }
+    const blocked = [...dialog.querySelectorAll(".window-header, [data-setting], button, select, input, a[href]")]
+      .flatMap(el => [...el.getClientRects()])
+      .filter(box => box.width && box.height && box.bottom > 0 && box.top < clientHeight)
+      .sort((a, b) => a.top - b.top);
+    const style = view.getComputedStyle(tooltip);
+    const readableHeight = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.lineHeight);
+
+    // Prefer a side touching the row, then the row's column. Other gaps can open
+    // wherever a control ends or the popup's far edge meets the next control.
+    const left = Math.max(0, Math.min(rect.left, clientWidth - width));
+    const columns = [rect.right, rect.left - width, left, 0, clientWidth - width,
+      ...blocked.flatMap(box => [box.right, box.left - width])];
+    const overlapsControl = box => blocked.some(control => control.right > box.left && control.left < box.right
+      && control.bottom > box.top && control.top < box.bottom);
+    for (const x of new Set(columns)) {
+      if (x < 0 || x + width > clientWidth) continue;
+      const obstacles = blocked.filter(box => box.right > x && box.left < x + width);
+      const space = verticalPlacement(rect, height, obstacles, clientHeight);
+      if (space.height < readableHeight) continue;
+      tooltip.style.left = `${x}px`;
+      tooltip.style.top = `${space.top}px`;
+      tooltip.style.maxHeight = `${space.height}px`;
+      const box = tooltip.getBoundingClientRect();
+      if (box.bottom > clientHeight || overlapsControl(box)) continue;
+
+      tooltip.removeAttribute("data-pass-through");
+      // Allow diagonal pointer travel when the viewport clips the centered position.
+      const centerY = box.top + box.height / 2;
+      if (centerY < rect.top || centerY > rect.bottom || box.left > rect.right || box.right < rect.left) {
+        gap = {
+          top: Math.min(rect.top, centerY), bottom: Math.max(rect.bottom, centerY),
+          left: Math.min(rect.left, box.left), right: Math.max(rect.right, box.right)
+        };
       }
+      return;
     }
-    tooltip.style.top = `${top}px`;
+
+    // No gap fits a line. Keep the text visible and let an underlying control take the click.
+    tooltip.style.maxHeight = "";
     tooltip.style.left = `${left}px`;
+    tooltip.style.top = `${Math.max(0, Math.min((rect.top + rect.bottom - height) / 2, clientHeight - height))}px`;
+    tooltip.toggleAttribute("data-pass-through", overlapsControl(tooltip.getBoundingClientRect()));
   }
 
   function hide() {
@@ -143,6 +155,12 @@ export function bindSettingHints(form) {
     if (row.contains(document.activeElement)) focused = setting;
     return setting;
   });
+
+  // Keep the current control or proxy focused through a click on the hint.
+  // Wheel and touch scrolling retain their native defaults.
+  tooltip.addEventListener("mousedown", event => {
+    if (event.button === 0) event.preventDefault();
+  }, {signal});
 
   // DialogV2 closes on bubbling Escape. A pointer-only hint may have focus outside the dialog.
   document.addEventListener("keydown", event => {
