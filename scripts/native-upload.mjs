@@ -34,24 +34,31 @@ function normalizeReply(reply) {
 
 // The public stock class can itself be patched before this module loads. Its original
 // class source still identifies the methods declared in the installed 14.371 build.
+function classDeclares(Stock, method, name, isStatic) {
+  const prefix = isStatic ? " static " : " ";
+  return typeof method === "function" && method.name === name
+    && Function.prototype.toString.call(Stock).includes(prefix + Function.prototype.toString.call(method) + "\n");
+}
+
+function declared(Stock, owner, name, getter = false) {
+  const descriptor = Object.getOwnPropertyDescriptor(owner, name);
+  const method = getter ? descriptor?.get : descriptor?.value;
+  return classDeclares(Stock, method, getter ? "get " + name : name, owner === Stock);
+}
+
+const permissionGetters = ["source", "target", "canUpload", "canCreateFolder"];
+
 function stockEndpoint(picker) {
   const Stock = foundry.applications.apps?.FilePicker;
   if (!Stock || game.release?.generation !== 14 || game.release.build !== 371
     || picker.constructor !== Stock || globalThis.CONFIG?.ux?.FilePicker !== Stock
     || Object.getPrototypeOf(picker) !== Stock.prototype) return;
 
-  const source = Function.prototype.toString.call(Stock);
-  function declared(owner, name, prefix, getter = false) {
-    const descriptor = Object.getOwnPropertyDescriptor(owner, name);
-    const method = getter ? descriptor?.get : descriptor?.value;
-    return typeof method === "function" && method.name === (getter ? "get " + name : name)
-      && source.includes(" " + prefix + Function.prototype.toString.call(method) + "\n");
-  }
-  if (!declared(Stock, "upload", "static ") || !declared(Stock, "browse", "static ")
-    || !declared(Stock, "uploadURL", "static ", true) || Object.hasOwn(picker, "browse")
-    || !declared(Stock.prototype, "browse", "")) return;
-  for (const key of ["source", "target", "canUpload", "canCreateFolder"]) {
-    if (Object.hasOwn(picker, key) || !declared(Stock.prototype, key, "", true)) return;
+  if (!declared(Stock, Stock, "upload") || !declared(Stock, Stock, "browse")
+    || !declared(Stock, Stock, "uploadURL", true) || Object.hasOwn(picker, "browse")
+    || !declared(Stock, Stock.prototype, "browse")) return;
+  for (const key of permissionGetters) {
+    if (Object.hasOwn(picker, key) || !declared(Stock, Stock.prototype, key, true)) return;
   }
   const url = URL.parse(Stock.uploadURL, document.baseURI);
   if (url?.origin === location.origin && !url.username && !url.password) return url.href;
@@ -98,48 +105,81 @@ function measuredUpload(url, source, directory, file, progress, {bodySent, signa
   });
 }
 
-function permitsDestination(picker, source, directory, endpoint) {
-  try {
-    if (game.user.can?.("FILES_UPLOAD") !== true || picker.options?.allowUpload === false) return false;
-    if (endpoint && stockEndpoint(picker) !== endpoint) return false;
-    const current = picker.activeSource === source && picker.target === directory;
-    if (current && picker.canUpload !== true) return false;
-    if (!endpoint) {
-      // Only the provider can attest to an off-screen folder. Its live getter
-      // may close over the displayed folder or depend on private instance state.
-      const check = picker.ktx2CanUploadTo;
-      if (typeof check === "function") return check.call(picker, source, directory) === true;
-      return current;
-    }
-    if (current) return true;
-    // The verified stock getters only need the captured source and target.
-    const target = Object.create(picker, {
-      activeSource: {value: source}, source: {value: {target: directory}}
-    });
-    return target.canUpload === true;
-  } catch {
-    return false;
-  }
+function permitsDestination(picker, receiver, source, directory, liveGrant, endpoint) {
+  const check = receiver.ktx2CanUploadTo;
+  if (check !== undefined && (typeof check !== "function" || check.call(receiver, source, directory) !== true)) return false;
+  if (liveGrant && picker.activeSource === source && picker.target === directory) return true;
+
+  const Stock = foundry.applications.apps?.FilePicker;
+  const delegatedToStock = receiver === Stock && receiver !== picker.constructor
+    && game.release?.generation === 14 && game.release.build === 371 && declared(Stock, Stock, "upload")
+    && permissionGetters.every(key => declared(Stock, Stock.prototype, key, true));
+  if (!endpoint && !delegatedToStock) return typeof check === "function";
+  // Only the verified stock getters can be evaluated on this destination view.
+  const target = Object.create(Stock.prototype);
+  Object.assign(target, {activeSource: source, sources: {[source]: {target: directory}}, options: picker.options, type: picker.type});
+  return target.canUpload === true;
 }
 
 export function nativeUploader(picker) {
   const captured = picker.constructor;
   const configured = globalThis.CONFIG?.ux?.FilePicker;
-  const usesConfiguration = captured === foundry.applications.apps?.FilePicker;
-  const configuredUpload = configured?.upload;
-  if (typeof captured?.upload !== "function" || (usesConfiguration && typeof configuredUpload !== "function")) return;
+  const Stock = foundry.applications.apps?.FilePicker;
+  if (configured && captured !== configured && !Stock) return;
+  const separate = Stock && captured !== configured;
+  // Foundry resets invalid CONFIG entries when reading implementation.
+  if (separate && configured !== Stock && !(configured?.prototype instanceof Stock)) return;
+  const receiver = separate ? Stock.implementation : captured;
+  if (separate && receiver !== configured) return;
+
+  // super.upload resolves its method on the static prototype chain at call time.
+  const methods = new Map();
+  for (let owner of [captured, receiver]) {
+    while (owner && !methods.has(owner)) {
+      const method = owner.upload;
+      if (typeof method !== "function") break;
+      const parent = Object.getPrototypeOf(owner);
+      methods.set(owner, {method, parent});
+      if (owner === Stock) break;
+      owner = parent;
+    }
+  }
+  const entry = methods.get(captured)?.method;
+  if (!entry || !methods.has(receiver)) return;
+  const stockDelegation = separate && game.release?.generation === 14 && game.release.build === 371
+    && entry === methods.get(Stock)?.method && declared(Stock, Stock, "upload");
+  const dispatchClass = stockDelegation ? receiver : captured;
+  const upload = methods.get(dispatchClass).method;
   const userId = game.user?.id;
   const endpoint = stockEndpoint(picker);
-  const upload = captured.upload;
+
+  function canDispatch() {
+    if (game.user?.isGM !== true || game.user.id !== userId || game.user.can?.("FILES_UPLOAD") !== true
+      || picker.options?.allowUpload === false || picker.constructor !== captured
+      || globalThis.CONFIG?.ux?.FilePicker !== configured || (separate && Stock.implementation !== receiver)) return false;
+    for (const [owner, {method, parent}] of methods) {
+      if (owner.upload !== method || Object.getPrototypeOf(owner) !== parent) return false;
+    }
+    return globalThis.CONFIG?.ux?.FilePicker === configured;
+  }
+
   function createSibling({directory, source, filename}, bytes, progress, observation = {}) {
-    if (!game.user?.isGM || game.user.id !== userId || source !== "data" || typeof directory !== "string"
-      || picker.constructor !== captured || globalThis.CONFIG?.ux?.FilePicker !== configured
-      || captured.upload !== upload || (usesConfiguration && configured.upload !== configuredUpload)) return {status: "rejected"};
-    if (!permitsDestination(picker, source, directory, endpoint)) return {status: "rejected"};
+    if (source !== "data" || typeof directory !== "string") return {status: "rejected"};
+    try {
+      if (!canDispatch()) return {status: "rejected"};
+      const inPlace = picker.activeSource === source && picker.target === directory;
+      if (inPlace && picker.canUpload !== true) return {status: "rejected"};
+      // An override may write directly or forward through Foundry to CONFIG.
+      if ((separate && !stockDelegation && !permitsDestination(picker, captured, source, directory, inPlace, endpoint))
+        || !permitsDestination(picker, receiver, source, directory, captured === receiver && inPlace, endpoint)
+        || (endpoint && stockEndpoint(picker) !== endpoint)
+        || !canDispatch()) return {status: "rejected"};
+    } catch {
+      return {status: "rejected"};
+    }
     const file = new File([bytes], filename, {type: "image/ktx2"});
     if (endpoint) return measuredUpload(endpoint, source, directory, file, progress, observation);
-    // Let the captured public API perform its normal configured-picker delegation.
-    return Promise.resolve(upload.call(captured, source, directory, file, {}, {notify: false})).then(normalizeReply);
+    return Promise.resolve(Reflect.apply(upload, dispatchClass, [source, directory, file, {}, {notify: false}])).then(normalizeReply);
   }
   createSibling.measured = Boolean(endpoint);
   return createSibling;

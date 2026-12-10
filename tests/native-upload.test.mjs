@@ -18,6 +18,7 @@ function environment(Stock) {
       calls.push({writer: this, args});
       return {status: "success", path: [args[1], args[2].name].filter(Boolean).join("/")};
     }
+    static get implementation() { return CONFIG.ux.FilePicker; }
     static browse() { return {}; }
     async browse() { return this.constructor.browse(); }
     static get uploadURL() { return foundry.utils.getRoute("upload"); }
@@ -111,7 +112,10 @@ test("configured, captured and patched pickers retain their own upload authority
       static upload(...args) { calls.push({writer: this, args}); return false; }
     }
     let writer = Stock;
-    if (change === "configured") CONFIG.ux.FilePicker = writer = Custom;
+    if (change === "configured") {
+      CONFIG.ux.FilePicker = writer = Custom;
+      Custom.ktx2CanUploadTo = (source, directory) => source === "data" && directory === "maps";
+    }
     if (change === "captured") { Object.setPrototypeOf(picker, Custom.prototype); writer = Custom; }
     if (change === "upload") Stock.upload = Custom.upload;
     if (change === "url") Object.defineProperty(Stock, "uploadURL", {get: () => "/module-endpoint"});
@@ -174,6 +178,28 @@ test("a custom picker can authorize one upload at the User Data root", async () 
   assert.deepEqual([source, directory, file.name, await file.arrayBuffer()], ["data", "", root.filename, bytes]);
 });
 
+test("a delegating picker uses the stock receiver's folder restrictions", async () => {
+  for (const directory of ["", "maps"]) {
+    for (const navigate of [false, true]) {
+      const {Stock, picker, calls, requests} = environment();
+      class Displayed extends Stock {
+        get canUpload() { return true; }
+        static ktx2CanUploadTo() { return true; }
+      }
+      Object.setPrototypeOf(picker, Displayed.prototype);
+      picker.sources.data.target = directory;
+      const create = nativeUploader(picker);
+      if (navigate) picker.sources.data.target = "tokens";
+      const reply = await create({...destination, directory}, bytes);
+      assert.equal(reply.status, directory ? "created" : "rejected");
+      assert.deepEqual(calls.map(({writer, args: [source, target]}) => [writer, source, target]),
+        directory ? [[Stock, "data", directory]] : []);
+      assert.deepEqual(requests, []);
+      assert.equal(picker.target, navigate ? "tokens" : directory);
+    }
+  }
+});
+
 for (const directory of ["maps", ""]) {
   test(`custom dispatch permission for ${directory || "the User Data root"} after navigation`, async t => {
     for (const decision of ["allowed", "revoked", "live only", "unknown", "throws"]) {
@@ -189,8 +215,8 @@ for (const directory of ["maps", ""]) {
         CONFIG.ux.FilePicker = Custom;
         picker.sources.data.target = directory;
         if (decision !== "live only") {
-          picker.ktx2CanUploadTo = function(source, target) {
-            assert.equal(this, picker);
+          Custom.ktx2CanUploadTo = function(source, target) {
+            assert.equal(this, Custom);
             checked.push([source, target]);
             if (decision === "throws") throw Error("Permission service unavailable");
             if (decision === "unknown") return undefined;
@@ -249,13 +275,132 @@ test("custom dispatch rejects revoked and unavailable live folder permissions in
   }
 });
 
+async function installedFilePicker() {
+  const source = await readFile(join(process.env.FOUNDRY_INSTALL, "client/applications/apps/file-picker.mjs"), "utf8");
+  // Load the installed class body without Foundry's application/DOM imports.
+  return new Function("ApplicationV2", "HandlebarsApplicationMixin", "SearchFilter", "FILE_PICKER_PUBLIC_DIRS",
+    source.replace(/^import .*?;$/gm, "").replace("export default class", "return class"))(class {}, base => base, class {}, []);
+}
+
+test("installed delegating upload freezes and authorizes its receiving provider", {
+  skip: !process.env.FOUNDRY_INSTALL
+}, async t => {
+  const FilePicker = await installedFilePicker();
+  for (const [display, navigate, decision] of [
+    ["stock", false, "denied"], ["stock", false, "unknown"], ["stock", false, "allowed"],
+    ["inherited", false, "denied"], ["inherited", true, "unknown"], ["inherited", true, "denied"],
+    ["inherited", true, "allowed"], ["inherited", false, "replace method before dispatch"],
+    ["inherited", false, "replace receiver before dispatch"], ["inherited", false, "replace method during permission"],
+    ["inherited", false, "replace receiver during permission"], ["retained", false, "denied"],
+    ["forwarding", false, "denied"], ["forwarding", false, "unknown"], ["forwarding", false, "allowed"],
+    ["forwarding", true, "denied"], ["forwarding", true, "allowed"], ["forwarding", true, "displayed live only"],
+    ["forwarding", false, "replace method before dispatch"], ["forwarding", false, "replace method during permission"],
+    ["forwarding", false, "replace receiver during permission"], ["forwarding", false, "replace base during permission"],
+    ["forwarding", false, "replace entry during permission"]
+  ]) {
+    await t.test(`${display}, ${navigate ? "navigated" : "in place"}, ${decision}`, async t => {
+      const {picker, calls, requests} = environment(FilePicker);
+      foundry.utils.isSubclass = (type, base) => type === base || type.prototype instanceof base;
+      class RootPicker extends FilePicker {
+        get canUpload() { return true; }
+      }
+      const entries = [];
+      class ForwardingPicker extends RootPicker {
+        static upload(...args) {
+          entries.push([this, args[0], args[1]]);
+          return super.upload(...args);
+        }
+      }
+      const directory = display === "stock" ? "maps" : "";
+      if (display !== "stock") Object.setPrototypeOf(picker, RootPicker.prototype);
+      if (display === "forwarding") {
+        Object.setPrototypeOf(picker, ForwardingPicker.prototype);
+        if (navigate && decision !== "displayed live only") {
+          ForwardingPicker.ktx2CanUploadTo = (source, target) => source === "data" && target === directory;
+        }
+      }
+      if (display === "retained") {
+        RootPicker.upload = FilePicker.upload;
+        t.mock.method(FilePicker, "upload", () => calls.push("patched base method"));
+      }
+      const grants = new Set([directory]);
+      const checks = [];
+      class Provider extends FilePicker {
+        static ktx2CanUploadTo(source, target) {
+          checks.push([this, source, target]);
+          if (decision === "replace method during permission") Receiver.upload = replacement;
+          if (decision === "replace receiver during permission") CONFIG.ux.FilePicker = Replacement;
+          if (decision === "replace base during permission") t.mock.method(RootPicker, "upload", replacement);
+          if (decision === "replace entry during permission") ForwardingPicker.upload = replacement;
+          return source === "data" && grants.has(target);
+        }
+      }
+      class Receiver extends Provider {
+        static upload(source, target, file) {
+          calls.push([this, source, target, file.name]);
+          return {status: "success", path: [target, file.name].filter(Boolean).join("/")};
+        }
+      }
+      const replacement = () => calls.push("replacement");
+      class Replacement extends Receiver { static upload = replacement; }
+      CONFIG.ux.FilePicker = Receiver;
+      if (decision === "unknown") delete Provider.ktx2CanUploadTo;
+      // The visible provider cannot speak for the class receiving the upload.
+      picker.ktx2CanUploadTo = () => true;
+      picker.sources.data.target = directory;
+      assert.equal(picker.canUpload, true);
+      const create = nativeUploader(picker);
+      if (navigate) picker.sources.data.target = "tokens";
+      if (decision === "denied") grants.clear();
+      if (decision === "replace method before dispatch") Receiver.upload = replacement;
+      if (decision === "replace receiver before dispatch") CONFIG.ux.FilePicker = Replacement;
+      const reply = await create({...destination, directory}, bytes);
+      const allowed = decision === "allowed";
+      assert.deepEqual(entries, display === "forwarding" && allowed ? [[ForwardingPicker, "data", directory]] : []);
+      assert.deepEqual(calls, allowed ? [[Receiver, "data", directory, destination.filename]] : []);
+      assert.deepEqual(requests, []);
+      assert.equal(reply.status, allowed ? "created" : "rejected");
+      if (allowed || decision === "denied" || decision.endsWith("during permission")) {
+        assert.deepEqual(checks, [[Receiver, "data", directory]]);
+      }
+      assert.equal(picker.target, navigate ? "tokens" : directory);
+    });
+  }
+});
+
+test("configured maps picker shares its directory rule with the installed inherited upload", {
+  skip: !process.env.FOUNDRY_INSTALL
+}, async t => {
+  const Stock = await installedFilePicker();
+  const {picker, requests} = environment(Stock);
+  const posts = [];
+  t.mock.method(globalThis, "fetch", async (url, {method, body}) => {
+    posts.push([url, method, body.get("source"), body.get("target"), body.get("upload").name]);
+    return Response.json({status: "success", path: destination.path});
+  });
+  globalThis._loc = key => key;
+  t.after(() => { delete globalThis._loc; });
+  class MapsPicker extends Stock {
+    static ktx2CanUploadTo(source, directory) { return source === "data" && directory === "maps"; }
+    get canUpload() { return super.canUpload && this.constructor.ktx2CanUploadTo(this.activeSource, this.target); }
+  }
+  Object.setPrototypeOf(picker, MapsPicker.prototype);
+  CONFIG.ux.FilePicker = MapsPicker;
+  assert.equal(picker.canUpload, true);
+  const create = nativeUploader(picker);
+  assert.equal(create.measured, false);
+  picker.sources.data.target = "tokens";
+  assert.equal(picker.canUpload, false);
+  assert.deepEqual(await create(destination, bytes), {status: "created", path: destination.path});
+  assert.deepEqual(posts, [[Stock.uploadURL, "POST", "data", "maps", destination.filename]]);
+  assert.deepEqual(requests, []);
+  assert.equal(picker.target, "tokens");
+});
+
 test("installed 14.371 picker uses measured transport and rechecks captured package restrictions after navigation", {
   skip: !process.env.FOUNDRY_INSTALL
 }, async () => {
-  const source = await readFile(join(process.env.FOUNDRY_INSTALL, "client/applications/apps/file-picker.mjs"), "utf8");
-  // Load the installed class body without Foundry's application/DOM imports.
-  const Stock = new Function("ApplicationV2", "HandlebarsApplicationMixin", "SearchFilter", "FILE_PICKER_PUBLIC_DIRS",
-    source.replace(/^import .*?;$/gm, "").replace("export default class", "return class"))(class {}, base => base, class {}, []);
+  const Stock = await installedFilePicker();
   const {picker, requests} = environment(Stock);
   game.world = {id: "current"};
   const art = {flags: {canUpload: true}};

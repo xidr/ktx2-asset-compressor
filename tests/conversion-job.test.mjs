@@ -690,7 +690,7 @@ test("upload wins the close race until confirmation, then Close dismisses during
 test("browsing during encoding preserves the request and original field while leaving the new directory open", async t => {
   const {page} = await jobFixture(t);
   await page.evaluate(folder => {
-    picker.ktx2CanUploadTo = (source, directory) => source === "data" && directory === folder;
+    picker.constructor.ktx2CanUploadTo = (source, directory) => source === "data" && directory === folder;
   }, directory);
   await open(page);
   await page.getByLabel("Preset").selectOption("uastc");
@@ -744,7 +744,7 @@ for (const [kind, navigate, decision] of [
           window.folderAllowed = true;
           const permits = (source, target) => source !== "data" || target !== directory || window.folderAllowed;
           Object.defineProperty(picker, "canUpload", {get: () => permits(picker.activeSource, picker.target)});
-          if (decision !== "live only") picker.ktx2CanUploadTo = permits;
+          if (decision !== "live only") picker.constructor.ktx2CanUploadTo = permits;
           window.sharedUpload = async path => ({status: "success", path});
         }
         render();
@@ -772,6 +772,96 @@ for (const [kind, navigate, decision] of [
       })), {
         uploads: [], browses: [], selections: allowed ? [output] : [], field: allowed ? output : source,
         other: "other.webp", source: navigate ? "public" : "data", target: navigate ? "tokens" : directory
+      });
+      assert.match(await status(page).textContent(), allowed ? /^Saved / : /^Upload rejected\./);
+    });
+}
+
+for (const [directory, navigate, decision, forwarding = false] of [
+  ["maps", false, "denied"], ["maps", false, "unknown"],
+  ["", false, "allowed"], ["", true, "denied"], ["", true, "allowed"], ["", true, "changed writer"],
+  ["", false, "changed receiver during check"], ["maps", false, "denied", true], ["", true, "allowed", true]
+]) {
+  test(`installed FilePicker row checks the configured writer for ${directory || "root"} ${navigate ? "after navigation" : "in place"}: ${decision}${forwarding ? " via super.upload" : ""}`,
+    installedPicker, async t => {
+      const {page, input} = await jobFixture(t);
+      const basename = source.split("/").pop();
+      const original = [directory, basename].filter(Boolean).join("/");
+      const expected = [directory, output.split("/").pop()].filter(Boolean).join("/");
+      const posts = [];
+      await page.route("**/upload", route => {
+        posts.push(route.request().method());
+        return route.fulfill({json: {error: "Unexpected stock upload"}});
+      });
+      await page.route("**/" + basename, route => route.fulfill({contentType: "image/webp", body: Buffer.from(input)}));
+      await loadInstalledFilePicker(page, process.env.FOUNDRY_INSTALL);
+      await page.evaluate(({directory, original, decision, forwarding}) => {
+        const FilePicker = CONFIG.ux.FilePicker;
+        foundry.utils.getRoute = path => "/" + path;
+        foundry.utils.isSubclass = (type, base) => type === base || type.prototype instanceof base;
+        game.data = {files: {storages: ["data", "public"]}};
+        window.CONST = {IMAGE_FILE_EXTENSIONS: {webp: "image/webp"}};
+        window.grants = new Set([directory]);
+        window.checks = [];
+        class ReceivingPicker extends FilePicker {
+          static ktx2CanUploadTo(source, target) {
+            checks.push([this === ReceivingPicker, source, target]);
+            if (decision === "changed receiver during check") CONFIG.ux.FilePicker = DisplayedPicker;
+            return source === "data" && grants.has(target);
+          }
+          get canUpload() { return this.constructor.ktx2CanUploadTo(this.activeSource, this.target); }
+          static upload(source, target, file) {
+            uploads.push([this === ReceivingPicker, source, target, file.name]);
+            const path = [target, foundry.utils.encodeURL("/" + file.name).slice(1)].filter(Boolean).join("/");
+            return {status: "success", path};
+          }
+        }
+        // This live picker deliberately allows root. Its inherited upload delegates.
+        class DisplayedPicker extends FilePicker {
+          get canUpload() { return this.canCreateFolder; }
+          static browse = picker.constructor.browse;
+        }
+        class ForwardingPicker extends DisplayedPicker {
+          static ktx2CanUploadTo(source, target) { return source === "data" && target === directory; }
+          static upload(...args) { return super.upload(...args); }
+        }
+        if (decision === "unknown") delete ReceivingPicker.ktx2CanUploadTo;
+        CONFIG.ux.FilePicker = ReceivingPicker;
+        const Display = forwarding ? ForwardingPicker : DisplayedPicker;
+        const app = new Display({type: "image", allowUpload: true, callback: picker.callback});
+        app.element = picker.element;
+        app.sources.data.target = directory;
+        app.element.querySelector('[data-name="tile:50% Keep.webp.WeBp"]').dataset.path = original;
+        app.rendered = true;
+        app.render = () => render(app);
+        fieldA.value = original;
+        fieldA.picker = window.picker = app;
+        render();
+      }, {directory, original, decision, forwarding});
+      await open(page);
+      await convert(page);
+      await page.waitForFunction(() => window.workerReply);
+      await page.evaluate(async ({decision, navigate}) => {
+        if (decision === "denied") grants.clear();
+        if (decision === "changed writer") CONFIG.ux.FilePicker.upload = () => uploads.push("replacement");
+        if (navigate) {
+          picker.activeSource = "public";
+          picker.sources.public.target = "tokens";
+          render();
+        }
+        workerReply();
+        await dialog.submission;
+      }, {decision, navigate});
+      const allowed = decision === "allowed";
+      assert.deepEqual(posts, []);
+      assert.deepEqual(await page.evaluate(() => ({
+        uploads, checks, selections, field: fieldA.value, other: fieldB.value,
+        source: picker.activeSource, target: picker.target
+      })), {
+        uploads: allowed ? [[true, "data", directory, filename]] : [],
+        checks: ["allowed", "denied", "changed receiver during check"].includes(decision) ? [[true, "data", directory]] : [],
+        selections: allowed ? [expected] : [], field: allowed ? expected : original, other: "other.webp",
+        source: navigate ? "public" : "data", target: navigate ? "tokens" : directory
       });
       assert.match(await status(page).textContent(), allowed ? /^Saved / : /^Upload rejected\./);
     });

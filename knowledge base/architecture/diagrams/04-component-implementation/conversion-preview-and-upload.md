@@ -1,7 +1,7 @@
 ---
 title: From a WebP row to a confirmed tile field
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-11
 status: proposed
 tags: [architecture, conversion, upload, file-picker, accessibility]
 ---
@@ -57,7 +57,7 @@ In an isolated Foundry 14.371 endpoint test, the stock picker uploaded 218,454,1
 
 **Stock transport.** The installed `client/applications/apps/file-picker.mjs` delegates to `CONFIG.ux.FilePicker` and uses `this.uploadURL` (the route-prefixed Foundry upload URL). For the verified stock implementation and same-origin local User Data, send one asynchronous XHR POST there under the existing session. Match the native FormData keys `source`, `target` (directory) and `upload` (File with the previewed basename and `image/ktx2`). Let the browser set the multipart boundary. Install upload and response listeners before sending. At dispatch verify the GM and upload capability for the captured source and directory. A closed tile or navigated picker affects later field or listing use only. Server `FILES_UPLOAD` and storage restrictions remain authoritative. Qualify against the installed endpoint, including a non-root route prefix and a denied role. This is a versioned transport adapter. [Foundry FilePicker API](https://foundryvtt.com/api/v14/classes/foundry.applications.apps.FilePicker.html) · [Installed server trace](conversion-contracts.md#storage-evidence-and-shipping-condition)
 
-**Custom picker.** Choose the transport before conversion. Detect the configured and captured implementation, including overridden upload, URL or storage behavior. Limit direct XHR to the tested stock contract. For a replacement, delegate once to its own upload API, or use its explicitly integrated progress-capable adapter. If it only returns a promise, disclose “Upload progress unavailable for this picker” before submission and show indeterminate transfer until its reply. A custom writer must identify the acknowledged path and honor GM permissions. An unavailable writer disables Convert. A silent or undocumented reply is unconfirmed. After two minutes without an observable outcome, explain that the picker has not reported back and offer the same dismiss-or-keep-waiting choice. Never bypass an override or switch transports after dispatch.
+**Custom picker.** Choose the transport before conversion. Detect the configured and captured implementation, including overridden upload, URL or storage behavior. Limit direct XHR to the tested stock contract. For a replacement, delegate once to its own upload API, or use its explicitly integrated progress-capable adapter. If it only returns a promise, disclose “Upload progress unavailable for this picker” before submission and show indeterminate transfer until its reply. A custom writer must identify the acknowledged path and authorize the previewed destination under the [receiving picker’s permission contract](../../foundry-integration.md#upload-permission-for-a-custom-filepicker). An unavailable writer disables Convert. A silent or undocumented reply is unconfirmed. After two minutes without an observable outcome, explain that the picker has not reported back and offer the same dismiss-or-keep-waiting choice. Never bypass an override or switch transports after dispatch.
 
 | Event on this submission | Dialog, timers and side effects |
 |---|---|
