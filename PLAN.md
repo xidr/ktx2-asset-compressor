@@ -23,6 +23,15 @@ The first review of `5d679b9` found two gaps in dispatch authorization and one g
 
 Use a fresh Difficult CLI builder and a separate read-only CLI reviewer. Run focused regressions against the prior commit, the corrected tests, and the full suite with installed Foundry 14.371. Report the tested commit, checks and review before batch 2.
 
+## Accepted follow-up for batch 1
+
+The review of `5a1e9e2` found that a displayed override can wait before forwarding through Foundry, and that the stock browser denial test changes an option Foundry freezes. The user accepted both findings.
+
+1. Make deferred forwarding safe at the actual handoff. Bind the write to the frozen destination and receiver, recheck after the wait, and prevent an unverifiable handoff from writing. Verify denied permission, replacement of writer or method, and an authorized single write after navigation. Preserve provider-owned behavior and document the supported integration.
+2. Exercise real stock package-folder permission through the row and dialog, using the installed Foundry 14.371 permission getters. Pause encoding and revoke the package upload flag both in place and after navigating to another writable User Data folder. Verify zero requests and unchanged fields. Include an authorized control.
+
+Use a fresh Difficult CLI builder and separate read-only CLI reviewer. Report the tested commit, regression evidence, full tests and review before batch 2.
+
 ## Separate public-release qualification
 
 Keep raw UASTC the local strip default and Compact selectable per conversion. Before public release compare the two shipped presets on the same representative 12,800 × 12,800 art with mipmaps off and on (1 and 14 levels). Require valid textures, equal blocks and rendered pixels at every mip, preserved alpha and seams, cancellation with zero uploads, and repeatable savings within agreed time and memory budgets. Verify full-size tile rendering after reload in independent GM and player sessions on capable GPUs using a module-manager install.
