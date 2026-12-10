@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import {mkdir, readdir, readFile, writeFile} from "node:fs/promises";
-import {createServer} from "node:http";
+import {mkdir, readdir, readFile, stat, writeFile} from "node:fs/promises";
+import {createServer, request} from "node:http";
+import {createHash} from "node:crypto";
+import {createReadStream} from "node:fs";
+import {execFileSync} from "node:child_process";
+import {setTimeout as delay} from "node:timers/promises";
 import {once} from "node:events";
 import {join} from "node:path";
 import {test} from "node:test";
@@ -14,26 +18,30 @@ const sourceName = "Café 50%!.WeBp";
 const source = `${directory}/${encodeURIComponent(sourceName)}`;
 const plain = "Café 50%!.ktx2";
 
-// The picker UI is the project's Chromium tile fixture. Load the installed FilePicker
-// class for its actual upload, FormData, fetch, reply handling and browse methods.
-async function openPicker(t, {origin, data, root, signIn}, {role, permissions, id, diskName = sourceName, target = folder}) {
+// Exercise the installed FilePicker and the module transport from the tile UI shell.
+async function openPicker(t, {origin, data, root, signIn, basePath}, {role, permissions, id, diskName = sourceName, target = folder, captureBody = true}) {
   const directory = encodeURIComponent(target);
   const filePath = join(data, target, diskName);
   const source = config.files.storages.data.toClientPath(filePath, data);
   // FilePicker derives the row name by decoding the last segment of the listing URL.
   const name = decodeURIComponent(source.split("/").pop());
-  const page = await fixture(t, {origin});
+  const page = await fixture(t, {origin, isGM: role >= CONST.USER_ROLES.ASSISTANT});
   const cookie = await signIn(role, permissions);
   await page.context().addCookies([{url: origin, name: "session", value: cookie.slice("session=".length)}]);
   const uploads = [];
-  await page.route("**/foundry/upload", async route => {
+  if (captureBody) await page.route(origin + basePath + "/upload", async route => {
     const request = route.request();
     const body = request.postDataBuffer();
-    const headers = await request.allHeaders();
+    const headers = request.headers();
     const form = await new Response(body, {headers: {"content-type": headers["content-type"]}}).formData();
     const file = form.get("upload");
-    const reply = request.response().then(async response => ({code: response.status(), data: await response.json()}));
-    uploads.push({bytes: Buffer.from(await file.arrayBuffer()), filename: file.name, reply});
+    const reply = request.response().then(async response => ({
+      code: response.status(), data: await response.json(),
+      authenticated: (await request.allHeaders()).cookie?.split("; ").includes(cookie)
+    }));
+    uploads.push({bytes: Buffer.from(await file.arrayBuffer()), filename: file.name, reply,
+      transport: request.resourceType(),
+      keys: [...form.keys()], storage: form.get("source"), target: form.get("target"), type: file.type});
     await route.continue();
   });
   const reads = [];
@@ -45,17 +53,23 @@ async function openPicker(t, {origin, data, root, signIn}, {role, permissions, i
   // The UI shell and socket transport are fixtures. The listing comes from the same
   // local backend that processed the upload, with Foundry's own encoded client paths.
   await page.exposeFunction("listAssets", (target, options) => config.files.storages.data.getFiles({target, ...options}));
-  await page.evaluate(async ({directory, source, id, name}) => {
+  await page.evaluate(async ({directory, source, id, name, basePath}) => {
     window._loc = key => key;
-    foundry.utils.getRoute = path => `/foundry/${path}`;
+    foundry.utils.getRoute = path => basePath + "/" + path;
     foundry.utils.HttpError = class extends Error {};
     game.user.id = id;
     game.socket = {emit(event, {target}, options, callback) {
       if (event !== "manageFiles") throw Error("Unexpected socket event");
       listAssets(target, options).then(callback);
     }};
-    picker.constructor = CONFIG.ux.FilePicker;
-    picker.target = directory;
+    game.user.can = permission => permission === "FILES_UPLOAD";
+    game.data = {files: {storages: ["data"]}};
+    window.CONST = {IMAGE_FILE_EXTENSIONS: {webp: "image/webp", ktx2: "image/ktx2"}};
+    const element = picker.element;
+    window.picker = new CONFIG.ux.FilePicker({type: "image", allowUpload: true});
+    fieldA.picker = picker;
+    picker.element = element;
+    picker.sources.data.target = directory;
     picker.rendered = true;
     picker.render = window.render;
     picker.callback = (path, app) => {
@@ -69,7 +83,7 @@ async function openPicker(t, {origin, data, root, signIn}, {role, permissions, i
     row.dataset.path = source;
     row.dataset.testSource = "";
     render();
-  }, {directory, source, id, name});
+  }, {directory, source, id, name, basePath});
   return {page, uploads, reads, name, target, source};
 }
 
@@ -91,16 +105,25 @@ async function waitForResult(job, pattern) {
   assert.match(await result(job).textContent(), pattern);
 }
 
-test("14.371 tile conversions upload once through native FilePicker to isolated local User Data", {
-  skip: !process.env.FOUNDRY_INSTALL && "set FOUNDRY_INSTALL to the 14.371 application directory"
-}, async t => {
-  const world = await foundryWorld(t, "uuid-upload-test");
+async function listen(t, handler) {
+  const server = createServer(handler).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+async function startWorld(t, routePrefix) {
+  const world = await foundryWorld(t, "uuid-upload-test", routePrefix);
   const {default: Files} = await world.load("dist/files/files.mjs");
   config.files = new Files({});
-  const server = createServer(world.app).listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  world.origin = `http://127.0.0.1:${server.address().port}`;
+  world.origin = await listen(t, world.app);
+  return world;
+}
+
+test("14.371 tile conversions upload once through the prefixed native endpoint to isolated local User Data", {
+  skip: !process.env.FOUNDRY_INSTALL && "set FOUNDRY_INSTALL to the 14.371 application directory"
+}, async t => {
+  const world = await startWorld(t, "foundry");
   const location = join(world.data, folder);
   await mkdir(location);
   await writeFile(join(location, sourceName), webp);
@@ -119,8 +142,10 @@ test("14.371 tile conversions upload once through native FilePicker to isolated 
   for (const [i, job] of jobs.entries()) {
     await waitForResult(job, /^Saved /);
     assert.equal(job.uploads.length, 1);
-    const [{bytes, filename}] = job.uploads;
+    const [{bytes, filename, transport, keys, storage, target, type}] = job.uploads;
     const reply = await job.uploads[0].reply;
+    assert.deepEqual([transport, reply.authenticated, keys, storage, target, type],
+      ["xhr", true, ["source", "target", "upload"], "data", directory, "image/ktx2"]);
     const path = `${directory}/${encodeURIComponent(names[i])}`;
     assert.equal(filename, names[i]);
     assert.equal(reply.data.status, "success");
@@ -146,6 +171,11 @@ test("14.371 tile conversions upload once through native FilePicker to isolated 
   assert.equal(await a.page.evaluate(() => fieldA.value), (await a.uploads[0].reply).data.path);
   assert.deepEqual((await readdir(location)).sort(), before);
   await checkSources();
+
+  const player = await openPicker(t, world, {role: CONST.USER_ROLES.PLAYER, id: "player"});
+  assert.equal(await player.page.locator("#picker [data-test-source] button").count(), 0);
+  assert.deepEqual(player.uploads, []);
+  assert.equal(await player.page.evaluate(() => fieldA.value), source);
 
   // A stale eligible UI can still be open when the server denies upload permission.
   const denied = await openPicker(t, world, {role: CONST.USER_ROLES.ASSISTANT, permissions: {FILES_UPLOAD: false}, id: "assistant"});
@@ -178,4 +208,146 @@ test("14.371 tile conversions upload once through native FilePicker to isolated 
     assert.deepEqual(await readFile(join(assets, diskName)), webp);
     assert.deepEqual((await readdir(assets)).sort(), filesBefore);
   }
+});
+
+test("stock upload uses the authenticated root route when Foundry has no prefix", {
+  skip: !process.env.FOUNDRY_INSTALL
+}, async t => {
+  const world = await startWorld(t, "");
+  await mkdir(join(world.data, folder));
+  await writeFile(join(world.data, folder, sourceName), webp);
+  const job = await openPicker(t, world, {role: CONST.USER_ROLES.GAMEMASTER, id: "gmRoot"});
+  const name = await preview(job);
+  await submit(job);
+  await waitForResult(job, /^Saved /);
+  assert.equal(job.uploads.length, 1);
+  const [upload] = job.uploads;
+  const reply = await upload.reply;
+  assert.deepEqual([upload.transport, reply.authenticated], ["xhr", true]);
+  assert.deepEqual(await readFile(join(world.data, folder, name)), upload.bytes);
+  const path = reply.data.path;
+  await job.page.waitForFunction(path => fieldA.value === path, path);
+});
+
+async function hashFile(path) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+test("slow native upload advances for over two minutes and confirms the 208.3 MiB encoder output", {
+  skip: !process.env.FOUNDRY_INSTALL || process.env.KTX2_SLOW_UPLOAD !== "1", timeout: 900_000
+}, async t => {
+  const world = await startWorld(t, "foundry");
+  const backend = world.origin;
+  const posts = [];
+  // Backpressure on the incoming socket limits actual browser transmission.
+  // Forward the original session, multipart boundary and bytes to Foundry.
+  world.origin = await listen(t, async (incoming, response) => {
+    if (incoming.url === "/scripts/encoder-strips.js") {
+      response.setHeader("Content-Type", "text/javascript");
+      return response.end(await readFile(new URL("../scripts/encoder-strips.js", import.meta.url)));
+    }
+    if (incoming.method !== "POST" || incoming.url !== "/foundry/upload") {
+      response.writeHead(404).end();
+      return;
+    }
+    const post = {signedIn: /(?:^|; )session=/.test(incoming.headers.cookie ?? "")};
+    posts.push(post);
+    const upstream = request(backend + incoming.url, {method: "POST", headers: incoming.headers}, reply => {
+      post.status = reply.statusCode;
+      const chunks = [];
+      reply.on("data", chunk => chunks.push(chunk));
+      reply.on("end", () => { post.reply = JSON.parse(Buffer.concat(chunks).toString()); });
+      response.writeHead(reply.statusCode, reply.headers);
+      reply.pipe(response);
+    });
+    upstream.on("error", error => response.destroy(error));
+    try {
+      for await (const chunk of incoming) {
+        await delay(chunk.length / (1.3 * 1024 * 1024) * 1000);
+        if (!upstream.write(chunk)) await once(upstream, "drain");
+      }
+      upstream.end();
+    } catch (error) {
+      upstream.destroy(error);
+    }
+  });
+
+  const location = join(world.data, folder);
+  await mkdir(location);
+  const original = join(location, sourceName);
+  execFileSync("python3", ["tests/qualification/make-webp.py", "12800", "12800", original]);
+  const sourceHash = await hashFile(original);
+  const job = await openPicker(t, world, {role: CONST.USER_ROLES.GAMEMASTER, id: "slowGM", captureBody: false});
+  const {page} = job;
+  await page.evaluate(() => {
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", ({data}) => {
+          if (data.type !== "encode" || !data.bytes) return;
+          window.payloadSize = data.bytes.byteLength;
+          window.payloadHash = crypto.subtle.digest("SHA-256", data.bytes)
+            .then(buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, "0")).join(""));
+        });
+      }
+    };
+  });
+  const name = await preview(job);
+  await page.waitForFunction(() => !document.querySelector('[data-action="convert"]').disabled, null, {timeout: 60_000});
+  assert.equal(await page.locator("[data-upload-warning]").count(), 0);
+  assert.equal(await page.getByLabel("Preset").inputValue(), "uastc");
+  assert.ok(await page.getByLabel("Mipmaps").isChecked());
+  const path = directory + "/" + encodeURIComponent(name);
+  await page.evaluate(() => {
+    window.stages = [];
+    const status = document.querySelector('[role="status"]');
+    new MutationObserver(() => {
+      const message = status.textContent;
+      if (message !== stages.at(-1)?.message) stages.push({message, time: performance.now(), field: fieldA.value});
+    }).observe(status, {childList: true, subtree: true});
+    window.fieldCalls = 0;
+    const apply = picker.callback;
+    picker.callback = (...args) => { ++window.fieldCalls; return apply(...args); };
+  });
+  // Release DevTools interception before sending. The proxy also serves the
+  // worker's final lazy script import; the encoder and network use real clocks.
+  await page.unrouteAll({behavior: "wait"});
+  await page.context().unrouteAll({behavior: "wait"});
+  const replies = [];
+  page.on("response", reply => {
+    if (reply.url() === world.origin + "/foundry/upload") replies.push(reply);
+  });
+  await submit(job);
+  await page.waitForFunction(() => document.querySelector("dialog progress").hidden, null, {timeout: 840_000});
+  assert.match(await result(job).textContent(), /^Saved /);
+  assert.equal(replies.length, 1);
+  const [response] = replies;
+  assert.equal(response.request().resourceType(), "xhr");
+  assert.equal(posts[0].reply.path, path);
+  await page.waitForFunction(path => fieldA.value === path && picker.result?.files.includes(path), path);
+  const evidence = await page.evaluate(async () => ({
+    stages, size: payloadSize, sha256: await payloadHash, fieldCalls
+  }));
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0].signedIn);
+  assert.equal(posts[0].status, 200);
+  const {stages, size, sha256} = evidence;
+  assert.equal((size / 1024 ** 2).toFixed(1), "208.3");
+  assert.equal((await stat(join(location, name))).size, size);
+  assert.equal(await hashFile(join(location, name)), sha256);
+  assert.equal(await hashFile(original), sourceHash);
+  assert.deepEqual((await readdir(location)).sort(), [sourceName, name].sort());
+  assert.equal(evidence.fieldCalls, 1);
+  const transfer = stages.filter(s => /^Uploading KTX2 — \d+%$/.test(s.message));
+  const percents = transfer.map(s => Number(s.message.match(/(\d+)%/)[1]));
+  assert.ok(transfer.length > 2);
+  assert.deepEqual(percents, [...percents].sort((a, b) => a - b));
+  assert.ok(transfer.at(-1).time - transfer[0].time > 120_000);
+  assert.ok(stages.some(s => s.message.startsWith("Encoding KTX2")));
+  assert.ok(stages.some(s => s.message === "Waiting for Foundry to confirm…" && s.field === source));
+  assert.ok(stages.every(s => s.message.startsWith("Saved ") || s.field === source));
+  assert.equal(await result(job).textContent(), `Saved ${path} (${size} bytes).`);
+  t.diagnostic(`${size} bytes, ${Math.round((transfer.at(-1).time - transfer[0].time) / 1000)}s advancing, SHA-256 ${sha256}`);
 });

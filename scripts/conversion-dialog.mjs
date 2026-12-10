@@ -2,12 +2,31 @@ import {inspectWebP} from "./encoder.mjs";
 import {finishInPicker} from "./file-picker.mjs";
 import {prepareDestination, supportsUploadFilename} from "./native-upload.mjs";
 import {DEFAULT_OPTIONS, readPreferences, savePreferences} from "./preferences.mjs";
-import {waitForReply} from "./wait-for-reply.mjs";
 
 const prefix = "ktx2-asset-compressor.dialog.";
 const label = key => game.i18n.localize(prefix + key);
 const format = (key, data) => game.i18n.format(prefix + key, data);
 const UPLOAD_IDLE_MS = 120_000;
+
+// A promise-only picker can retain its callbacks indefinitely. Disconnect the
+// observer on dismissal while the writer remains responsible for its own request.
+function observeUpload(create, destination, bytes, observer, signal) {
+  const {promise, resolve, reject} = Promise.withResolvers();
+  const stop = () => resolve();
+  signal.addEventListener("abort", stop, {once: true});
+  try {
+    const reply = create(destination, bytes, (n, total) => observer?.progress(n, total), {
+      bodySent: () => observer?.bodySent(), signal
+    });
+    Promise.resolve(reply).then(resolve, reject);
+  } catch (error) {
+    reject(error);
+  }
+  return promise.finally(() => {
+    observer = undefined;
+    signal.removeEventListener("abort", stop);
+  });
+}
 
 function rendererTextureLimit() {
   try {
@@ -81,6 +100,8 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   #stage = "idle";
   #message = "";
   #fraction;
+  #uploadTimer;
+  #canDismissUpload = false;
 
   constructor(context, {createSibling} = {}) {
     const {picker} = context;
@@ -88,6 +109,8 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     let uploadWarning;
     if (!supportsUploadFilename(destination.filename)) uploadWarning = "unsupportedFilename";
     else if (!createSibling) uploadWarning = "writerUnavailable";
+    const blocked = Boolean(uploadWarning);
+    if (!blocked && !createSibling.measured) uploadWarning = "progressUnavailable";
     super({
       window: {title: "ktx2-asset-compressor.picker.convert"},
       content: dialogContent(picker.element.ownerDocument, context, decodeURIComponent(destination.path), uploadWarning),
@@ -98,7 +121,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     });
     this.#context = context;
     this.#destination = destination;
-    this.#create = uploadWarning ? undefined : createSibling;
+    this.#create = blocked ? undefined : createSibling;
     this.addEventListener("render", () => this.#bindOptions());
   }
 
@@ -143,7 +166,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     form.querySelector('[data-action="convert"]').disabled = this.#stage !== "ready";
     form.querySelector('[role="status"]').textContent = this.#message;
     const progress = form.querySelector("progress");
-    progress.hidden = !["reading", "checking", "encoding", "uploading"].includes(this.#stage);
+    progress.hidden = !["reading", "checking", "encoding", "uploading", "confirming"].includes(this.#stage);
     progress.setAttribute("aria-label", this.#message);
     if (progress.hidden || this.#fraction === undefined) progress.removeAttribute("value");
     else progress.value = this.#fraction;
@@ -224,30 +247,45 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       mipmaps: this.#options.mipmaps,
       useField: Boolean(this.#context.binding && this.#options.useField)
     };
-    const {signal} = this.#controller;
+    const controller = this.#controller;
+    const {signal} = controller;
+    let savedPath;
     this.#enter("encoding");
     try {
       const onProgress = this.#strips ? (loaded, total) => this.#progress("encoding", loaded, total) : undefined;
-      const bytes = await this.#job.encode(options, onProgress);
+      let bytes = await this.#job.encode(options, onProgress);
+      this.#job = undefined;
       signal.throwIfAborted();
       // This synchronous transition and the call that follows are the upload dispatch boundary.
       this.#enter("uploading");
       const size = bytes.byteLength;
-      const uploadError = await this.#upload(bytes);
-      if (uploadError !== undefined) {
-        this.#message = uploadError;
+      const pending = this.#upload(bytes, signal);
+      bytes = undefined;
+      const reply = await pending;
+      if (signal.aborted) return;
+      if (reply?.status === "rejected") {
+        this.#message = [label("rejected"), reply.reason].filter(Boolean).join(" ");
         return;
       }
-      this.#message = format("saved", {path: this.#destination.path, size});
+      if (reply?.status !== "created" || reply.path !== this.#destination.path) {
+        this.#message = format("unconfirmed", {path: this.#destination.path});
+        return;
+      }
+      savedPath = reply.path;
+      this.#message = format("saved", {path: savedPath, size});
     } catch (error) {
       if (signal.aborted) return;
-      this.#message = this.#failure(error);
+      this.#message = ["uploading", "confirming"].includes(this.#stage)
+        ? [format("unconfirmed", {path: this.#destination.path}), error?.message].filter(Boolean).join(" ")
+        : this.#failure(error);
       return;
     } finally {
+      clearTimeout(this.#uploadTimer);
       this.#job = undefined;
       this.#controller = undefined;
       if (!signal.aborted) {
         this.#stage = "done";
+        controller.abort();
         this.#display();
       }
     }
@@ -255,7 +293,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     // The matching acknowledgement has been displayed. Each picker outcome belongs to this dialog.
     const saved = this.#message;
     const notes = {};
-    await finishInPicker(this.#context, this.#destination.path, options.useField, (operation, outcome) => {
+    await finishInPicker(this.#context, savedPath, options.useField, (operation, outcome) => {
       if (this.#stage === "closed") return;
       if (outcome.status === "unavailable") notes[operation] = label(operation + "Unavailable");
       else if (outcome.status === "failed") notes[operation] = format(operation + "Failed", {reason: outcome.reason});
@@ -265,28 +303,43 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     });
   }
 
-  async #upload(bytes) {
-    let reply;
-    try {
-      let transferred = 0;
-      reply = await waitForReply(UPLOAD_IDLE_MS, isPending => this.#create(this.#destination, bytes, (loaded, total) => {
-        if (!Number.isFinite(loaded) || loaded < transferred || !isPending(loaded > transferred)) return;
-        transferred = loaded;
-        this.#progress("uploading", loaded, total);
-      }));
-    } catch (error) {
-      return [label("unconfirmed"), error?.message || String(error)].join(" ");
-    }
-    if (reply?.status === "rejected") return [label("rejected"), reply.reason].filter(Boolean).join(" ");
-    if (reply?.status !== "created" || reply.path !== this.#destination.path) return label("unconfirmed");
+  #upload(bytes, signal) {
+    let transferred = 0;
+    const armTimer = () => {
+      clearTimeout(this.#uploadTimer);
+      this.#canDismissUpload = false;
+      this.#uploadTimer = setTimeout(() => {
+        this.#canDismissUpload = true;
+        const message = this.#stage === "confirming" ? label("confirmationDelayed")
+          : this.#create.measured ? format("uploadStalled", {bytes: transferred}) : label("pickerSilent");
+        this.#message = message + " " + label("dismissUpload");
+        this.#display();
+      }, UPLOAD_IDLE_MS);
+    };
+    const bodySent = () => {
+      if (this.#stage !== "uploading" || signal.aborted) return;
+      this.#enter("confirming");
+      armTimer();
+    };
+    const progress = (loaded, total) => {
+      if (this.#stage !== "uploading" || signal.aborted || !Number.isSafeInteger(loaded) || loaded < transferred) return;
+      const measured = Number.isSafeInteger(total) && total > 0 && loaded <= total;
+      if (measured && loaded === total) return bodySent();
+      if (loaded > transferred) armTimer();
+      else if (this.#canDismissUpload) return;
+      transferred = loaded;
+      this.#fraction = measured ? loaded / total : undefined;
+      this.#message = measured ? format("uploadProgress", {percent: Math.floor(100 * loaded / total)})
+        : format("uploadBytes", {bytes: loaded});
+      this.#display();
+    };
+    armTimer();
+    return observeUpload(this.#create, this.#destination, bytes, {progress, bodySent}, signal);
   }
 
   async close(options) {
-    if (this.#stage === "uploading") {
-      this.#message = label("finishing");
-      this.#display();
-      return this;
-    }
+    if (["uploading", "confirming"].includes(this.#stage) && !this.#canDismissUpload) return this;
+    clearTimeout(this.#uploadTimer);
     if (["reading", "checking", "encoding"].includes(this.#stage)) {
       ui.notifications.info(label("cancelled"));
     }

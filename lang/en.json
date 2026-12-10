@@ -28,11 +28,10 @@
       "encoding": "Encoding KTX2",
       "encodingProgress": "Encoding KTX2 — {percent}%",
       "uploading": "Uploading KTX2",
-      "finishing": "Finishing upload",
       "cancelled": "Conversion canceled before upload.",
       "failed": "{stage} failed. {reason}",
       "rejected": "Upload rejected.",
-      "unconfirmed": "Creation unconfirmed.",
+      "unconfirmed": "Creation unconfirmed. Check {path} in the File Picker.",
       "replyTimeout": "Timed out waiting for a response.",
       "saved": "Saved {path} ({size} bytes).",
       "listingUnavailable": "The original listing is unavailable.",
@@ -40,7 +39,15 @@
       "fieldUnavailable": "The original field is unavailable.",
       "fieldFailed": "Could not fill the original field. {reason}",
       "validate": "Validating WebP",
-      "decode": "Decoding WebP"
+      "decode": "Decoding WebP",
+      "progressUnavailable": "Upload progress unavailable for this picker.",
+      "uploadProgress": "Uploading KTX2 — {percent}%",
+      "uploadBytes": "Uploading KTX2 — {bytes} bytes sent",
+      "uploadStalled": "{bytes} bytes sent. No upload progress for two minutes. Still waiting.",
+      "confirming": "Waiting for Foundry to confirm…",
+      "confirmationDelayed": "Confirmation delayed. The file may already be saved.",
+      "pickerSilent": "The picker has not reported back for two minutes.",
+      "dismissUpload": "Keep waiting or close this dialog. Closing stops observation and cannot undo the upload."
     }
   }
 }

@@ -9,18 +9,20 @@ import {pathToFileURL} from "node:url";
 
 // Feed the installed Express application an in-memory HTTP exchange, including
 // its normal cookie/header handling. No listener, browser profile or world files.
-function post(app, url, type, body) {
+export function postToFoundry(app, url, type, body, cookie) {
   const socket = new Socket();
   const req = new IncomingMessage(socket);
   const res = new ServerResponse(req);
   req.method = "POST";
   req.url = url;
+  req.complete = true; // Emulate receipt of the complete HTTP body, including multipart uploads.
   req.headers = {
     host: "qualification.invalid",
     origin: "http://qualification.invalid",
     "content-type": type,
     "content-length": String(body.length)
   };
+  if (cookie) req.headers.cookie = cookie;
   req.push(body);
   req.push(null);
   return new Promise((done, reject) => {
@@ -37,7 +39,7 @@ function post(app, url, type, body) {
   });
 }
 
-export async function foundryWorld(t, world) {
+export async function foundryWorld(t, world, routePrefix = "foundry") {
   const root = resolve(process.env.FOUNDRY_INSTALL);
   const load = path => import(pathToFileURL(join(root, path)).href);
   const {release} = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -70,7 +72,8 @@ export async function foundryWorld(t, world) {
   User._db = {sublevels: {users: {}}};
   const users = new Map();
   globalThis.db = {User: {get: async id => users.get(id)}};
-  globalThis.express = new Express({routePrefix: "foundry"}, paths);
+  const basePath = routePrefix ? "/" + routePrefix : "";
+  globalThis.express = new Express({routePrefix}, paths);
   async function signIn(role, permissions) {
     const password = randomUUID();
     const {hash, salt} = createPassword(password);
@@ -80,11 +83,11 @@ export async function foundryWorld(t, world) {
     });
     users.set(user.id, user);
     const body = Buffer.from(JSON.stringify({action: "join", userId: user.id, password}));
-    const login = await post(express.app, "/foundry/join", "application/json", body);
+    const login = await postToFoundry(express.app, basePath + "/join", "application/json", body);
     assert.equal(login.data.status, "success");
     const session = login.cookies.filter(cookie => cookie.startsWith("session=")).at(-1)?.split(";")[0];
     assert.ok(session);
     return session;
   }
-  return {root, data, app: express.app, signIn, load};
+  return {root, data, basePath, app: express.app, signIn, load};
 }

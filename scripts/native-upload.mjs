@@ -23,16 +23,109 @@ export function supportsUploadFilename(filename) {
   return !/["/\\\r\n]/.test(filename);
 }
 
+function normalizeReply(reply) {
+  if (reply === false) return {status: "rejected"};
+  if (typeof reply?.error === "string" && reply.error) return {status: "rejected", reason: reply.error};
+  if (!reply?.error && reply?.status === "success" && typeof reply.path === "string") {
+    return {status: "created", path: reply.path};
+  }
+  return {status: "unconfirmed"};
+}
+
+// The public stock class can itself be patched before this module loads. Its original
+// class source still identifies the methods declared in the installed 14.371 build.
+function stockEndpoint(picker) {
+  const Stock = foundry.applications.apps?.FilePicker;
+  if (!Stock || game.release?.generation !== 14 || game.release.build !== 371
+    || picker.constructor !== Stock || globalThis.CONFIG?.ux?.FilePicker !== Stock
+    || Object.getPrototypeOf(picker) !== Stock.prototype) return;
+
+  const source = Function.prototype.toString.call(Stock);
+  function declared(owner, name, prefix, getter = false) {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, name);
+    const method = getter ? descriptor?.get : descriptor?.value;
+    return typeof method === "function" && method.name === (getter ? "get " + name : name)
+      && source.includes(" " + prefix + Function.prototype.toString.call(method) + "\n");
+  }
+  if (!declared(Stock, "upload", "static ") || !declared(Stock, "browse", "static ")
+    || !declared(Stock, "uploadURL", "static ", true) || Object.hasOwn(picker, "browse")
+    || !declared(Stock.prototype, "browse", "")) return;
+  for (const key of ["source", "target", "canUpload", "canCreateFolder"]) {
+    if (Object.hasOwn(picker, key) || !declared(Stock.prototype, key, "", true)) return;
+  }
+  const url = URL.parse(Stock.uploadURL, document.baseURI);
+  if (url?.origin === location.origin && !url.username && !url.password) return url.href;
+}
+
+function measuredUpload(url, source, directory, file, progress, {bodySent, signal}) {
+  const body = new FormData();
+  body.set("source", source);
+  body.set("target", directory);
+  body.set("upload", file);
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", url, true);
+  xhr.responseType = "json";
+  return new Promise(resolve => {
+    function finish(reply) {
+      xhr.upload.onprogress = xhr.upload.onload = null;
+      xhr.onload = xhr.onerror = xhr.onabort = xhr.ontimeout = null;
+      signal?.removeEventListener("abort", stopWatching);
+      resolve(reply);
+    }
+    const stopWatching = () => finish({status: "unconfirmed"});
+    xhr.upload.onprogress = event => progress?.(event.loaded, event.lengthComputable ? event.total : undefined);
+    xhr.upload.onload = () => bodySent?.();
+    xhr.onerror = xhr.onabort = xhr.ontimeout = stopWatching;
+    xhr.onload = () => {
+      const ok = xhr.status >= 200 && xhr.status < 300;
+      const reply = xhr.response;
+      // Foundry returns a JSON error on denial, invalid input or occupied target.
+      // Gateways and redirected responses cannot attest to placement.
+      if (xhr.responseURL === url && reply && typeof reply === "object" && !Array.isArray(reply)) {
+        if (ok || ([400, 403].includes(xhr.status) && typeof reply.error === "string" && reply.error)) {
+          return finish(normalizeReply(reply));
+        }
+      }
+      stopWatching();
+    };
+    if (signal?.aborted) return stopWatching();
+    signal?.addEventListener("abort", stopWatching, {once: true});
+    try {
+      xhr.send(body); // Same-origin XHR carries the browser's Foundry session.
+    } catch {
+      stopWatching();
+    }
+  });
+}
+
 export function nativeUploader(picker) {
-  const FilePicker = picker.constructor;
-  if (typeof FilePicker.upload !== "function") return undefined;
-  return async ({directory, source, filename}, bytes) => {
-    if (!game.user?.isGM) return {status: "rejected"};
+  const captured = picker.constructor;
+  const configured = globalThis.CONFIG?.ux?.FilePicker;
+  const usesConfiguration = captured === foundry.applications.apps?.FilePicker;
+  const configuredUpload = configured?.upload;
+  if (typeof captured?.upload !== "function" || (usesConfiguration && typeof configuredUpload !== "function")) return;
+  const userId = game.user?.id;
+  const endpoint = stockEndpoint(picker);
+  const upload = captured.upload;
+  function createSibling({directory, source, filename}, bytes, progress, observation = {}) {
+    if (!game.user?.isGM || game.user.id !== userId || game.user.can?.("FILES_UPLOAD") === false
+      || source !== "data" || !directory || picker.options?.allowUpload === false
+      || (picker.activeSource === source && picker.target === directory && !picker.canUpload)
+      || picker.constructor !== captured || globalThis.CONFIG?.ux?.FilePicker !== configured
+      || captured.upload !== upload || (usesConfiguration && configured.upload !== configuredUpload)) return {status: "rejected"};
+    if (endpoint) {
+      // Re-evaluate the stock permission getters against the captured folder even if
+      // the picker is now browsing a different source. Leave its live state alone.
+      const target = Object.create(picker, {
+        activeSource: {value: source}, source: {value: {target: directory}}
+      });
+      if (stockEndpoint(picker) !== endpoint || !target.canUpload) return {status: "rejected"};
+    }
     const file = new File([bytes], filename, {type: "image/ktx2"});
-    const reply = await FilePicker.upload(source, directory, file, {}, {notify: false});
-    // 14.371 shows the server's rejection reason and returns false. Lost replies can return {}.
-    if (reply === false || reply?.error) return {status: "rejected", reason: reply?.error};
-    if (reply?.status === "success") return {status: "created", path: reply.path};
-    return {status: "unconfirmed"};
-  };
+    if (endpoint) return measuredUpload(endpoint, source, directory, file, progress, observation);
+    // Let the captured public API perform its normal configured-picker delegation.
+    return Promise.resolve(upload.call(captured, source, directory, file, {}, {notify: false})).then(normalizeReply);
+  }
+  createSibling.measured = Boolean(endpoint);
+  return createSibling;
 }

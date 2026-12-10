@@ -37,7 +37,7 @@ The browser reads the original. Foundry authorizes and writes the KTX2 to User D
 | Dialog | [conversion-dialog.mjs](../../../../scripts/conversion-dialog.mjs) owns preview, settings and hints, cancellation, submission identity, transfer state and result. Keep the approved per-GM/per-world preferences. Show source reading, encoding and uploading as different stages. |
 | Worker and strip encoder | [encoder.mjs](../../../../scripts/encoder.mjs) binds inspection and encode to one job/build. [encoder-worker.js](../../../../scripts/encoder-worker.js) rechecks dimensions and permitted option before decode. [encoder-strips.js](../../../../scripts/encoder-strips.js) assembles the single original-resolution texture and supplies measured encoding work. |
 | Destination and transport | [native-upload.mjs](../../../../scripts/native-upload.mjs) keeps the UUID destination frozen, preserves filename round-trip guards, chooses one compatible transport and normalizes its evidence. Foundry owns permission, file placement and the acknowledgement. |
-| Reply lifetime | Today the dialog starts a 120-second timer at dispatch. Native upload supplies no byte events. [wait-for-reply.mjs](../../../../scripts/wait-for-reply.mjs) settles on timeout and drops later completion. Replace this use in the upload flow with observation tied to one request. Preserve the existing bounded waits and stale-result guards for independent picker follow-ups. |
+| Reply lifetime | The dialog observes one upload until a reply, loss or dismissal. Its two-minute timers report inactivity and delayed confirmation. [wait-for-reply.mjs](../../../../scripts/wait-for-reply.mjs) bounds the independent picker follow-ups to 15 seconds each. |
 
 ## Readable names after exclusive creation
 
@@ -64,6 +64,21 @@ The reported 208.3 MiB incident is consistent with the dispatch timer expiring d
 | Body complete | At measured 100% or `xhr.upload.load`, change to “Waiting for Foundry to confirm…” immediately. Keep the request alive. Start an acknowledgement clock here. After two minutes of silence say “Confirmation delayed. The file may already be saved.” The GM may keep observing or dismiss the unconfirmed result. An inactivity warning also allows dismissal to avoid trapping the GM indefinitely. Explain that dismissing observation cannot undo a dispatched upload. Keep ordinary Close held during active transfer and ordinary confirmation wait. |
 | Response | Require a successful HTTP response from the intended endpoint, a JSON object with `status === "success"`, no error, and a returned path matching the frozen canonical path exactly. Use the actual returned path for the report and picker. A definitive Foundry denial or occupied/error response reports rejection with its reason. A disconnect, timeout at an intermediary, empty/malformed or mismatched response, or other unknown disposition reports “Creation unconfirmed — check [previewed path] in the File Picker.” No automatic retry, suffix, second POST or field change. A gateway error without an authoritative Foundry result is also ambiguous. Directory appearance, HTTP 200 alone and transfer completion cannot confirm creation. |
 | Late response or dismissal | A soft timer only changes the message. Keep the original listeners and submission identity while open. A late matching success replaces the warning, reports saved once, then calls the picker once with the captured field-use choice. A late explicit denial updates the open report. Never reinterpret a different request as a late reply. On terminal outcome/dismissal clear timers, detach callbacks and release buffers. A dismissed dialog cannot fill a field or reopen a picker. |
+
+### Running the upload checks
+
+From the checkout root with the browser test dependencies installed and `FOUNDRY_INSTALL` pointing to 14.371, run the ordinary suite and the opt-in slow integration separately.
+
+```sh
+export FOUNDRY_INSTALL=/opt/foundry-dev/foundryvtt
+node --test tests/native-upload.test.mjs
+npm test
+KTX2_SLOW_UPLOAD=1 node --test --test-name-pattern='slow native upload' tests/native-foundry-upload.test.mjs
+```
+
+The slow check requires Chromium, Python 3 and libwebp (`WEBP_LIBRARY` can specify its path). It generates a 12,800-square WebP, encodes the mipmapped 208.3 MiB KTX2 in the worker and streams the multipart body through a throttled local proxy to Foundry’s authenticated, prefixed route. It checks advancing percentages over more than 120 seconds, the confirmation status, one POST, the reported size, the SHA-256 digest on disk and one original field application. It uses isolated temporary User Data and reports the measured duration and digest on success. [Native integration test](../../../../tests/native-foundry-upload.test.mjs)
+
+The browser-independent transport test submits the adapter’s multipart body to the installed Foundry route under both URL configurations. It checks a signed-in GM’s matching acknowledgement and stored bytes, and a restricted assistant’s 403 with an empty destination directory. [Transport tests](../../../../tests/native-upload.test.mjs)
 
 ## One-second settings hints
 

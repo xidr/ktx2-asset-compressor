@@ -138,12 +138,15 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
       });
     };
     if (measuredProgress) {
-      // Native FilePicker has no upload progress callback. Retain the measured-adapter contract check.
+      // Exercise an explicitly integrated progress-capable custom picker.
       const {nativeUploader} = await import("/scripts/native-upload.mjs");
-      const services = {createSibling(destination, buffer, progress) {
+      const services = {createSibling(destination, buffer, progress, {bodySent, signal}) {
         window.uploadProgress = progress;
+        window.bodySent = bodySent;
+        window.uploadSignal = signal;
         return nativeUploader(picker)(destination, buffer);
       }};
+      services.createSibling.measured = true;
       window.render = () => renderPicker(picker, picker.element, context => openConversionDialog(context, services));
     }
     render();
@@ -478,7 +481,7 @@ for (const held of ["render", "callback"]) {
     await startDelayedUpload(page);
     const close = page.getByRole("button", {name: "Close", exact: true});
     await close.click();
-    assert.equal(await status(page).textContent(), "Finishing upload");
+    assert.equal(await status(page).textContent(), "Uploading KTX2");
     assert.deepEqual(await page.evaluate(() => [browses.length, selections.length]), [0, 0]);
 
     await page.evaluate(held => {
@@ -524,7 +527,7 @@ test("upload wins the close race until confirmation, then Close dismisses during
   await page.getByRole("button", {name: "Close window"}).click();
   await page.keyboard.press("Escape");
   await page.getByRole("button", {name: "Close", exact: true}).click();
-  assert.equal(await status(page).textContent(), "Finishing upload");
+  assert.equal(await status(page).textContent(), "Uploading KTX2 — 50%");
   await page.evaluate(() => {
     window.listingGate = new Promise(resolve => { window.releaseListing = resolve; });
     answer("created");
@@ -636,8 +639,8 @@ for (const kind of ["denied", "collision", "lost", "missing", "empty", "ambiguou
     await page.evaluate(kind => answer(kind), kind);
     await page.waitForFunction(() => document.querySelector("progress").hidden);
     const expected = {denied: "Upload rejected. Permission denied", collision: "Upload rejected.",
-      lost: "Создание файла не подтверждено. Connection lost", missing: "Creation unconfirmed.", empty: "Creation unconfirmed.", ambiguous: "Creation unconfirmed.", mismatch: "Creation unconfirmed."};
-    assert.equal(await status(page).textContent(), expected[kind]);
+      lost: `Создание файла не подтверждено. Проверьте путь ${output} в окне выбора файла. Connection lost`};
+    assert.equal(await status(page).textContent(), expected[kind] ?? `Creation unconfirmed. Check ${output} in the File Picker.`);
     if (kind === "collision") assert.equal(await page.getByRole("alert").textContent(), "File exists");
     await page.evaluate(() => dialog.element.querySelector("form").requestSubmit());
     const surviving = kind === "denied" ? undefined : kind === "collision" ? [77] : [11, 22, 33];
@@ -648,31 +651,89 @@ for (const kind of ["denied", "collision", "lost", "missing", "empty", "ambiguou
   });
 }
 
-for (const lateReply of ["confirmLate", "rejectLate"]) {
-  test(`silent upload acknowledgement expires and ignores ${lateReply}`, async t => {
+test("promise-only picker discloses missing progress and can dismiss its still-pending upload", async t => {
+  const {page} = await jobFixture(t);
+  await page.clock.install();
+  await open(page);
+  assert.match(await page.locator("[data-upload-warning]").textContent(), /progress unavailable for this picker/i);
+  await convert(page);
+  await page.waitForFunction(() => window.workerReply);
+  await page.evaluate(() => workerReply());
+  await page.waitForFunction(() => uploads.length === 1);
+  assert.equal(await page.locator("progress").getAttribute("value"), null);
+  await page.clock.fastForward(120_001);
+  assert.match(await status(page).textContent(), /picker has not reported back.*Closing stops observation/);
+  await page.evaluate(() => dialog.close());
+  await page.evaluate(() => answer("created"));
+  assert.deepEqual(await page.evaluate(() => [uploads.length, fieldA.value, browses, selections]), [1, source, [], []]);
+});
+
+test("dismissing a stalled transfer stops observation even when storage later confirms", async t => {
+  const {page} = await jobFixture(t, {measuredProgress: true});
+  await page.clock.install();
+  await startDelayedUpload(page);
+  await page.evaluate(() => uploadProgress(17));
+  await page.clock.fastForward(120_001);
+  assert.match(await status(page).textContent(), /17 bytes.*Still waiting/);
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  await page.evaluate(() => { uploadProgress(18); bodySent(); answer("created"); });
+  assert.deepEqual(await page.evaluate(p => [uploadSignal.aborted, document.querySelectorAll("dialog").length,
+    files.get(p), uploads.length, browses.length, selections, fieldA.value], output), [true, 0, [11, 22, 33], 1, 0, [], source]);
+});
+
+for (const outcome of ["confirm", "deny", "dismiss", "lost"]) {
+  test(`one upload survives advancing bytes, stall, recovery and delayed confirmation: ${outcome}`, async t => {
     const {page, input} = await jobFixture(t, {measuredProgress: true});
     await page.clock.install();
     await startDelayedUpload(page);
-    await page.evaluate(() => uploadProgress(0, 3));
+    await page.evaluate(() => uploadProgress(0, 100));
     assert.equal(await page.locator("progress").getAttribute("value"), "0");
+    for (const n of [20, 40]) {
+      await page.clock.fastForward(85_000);
+      await page.evaluate(n => uploadProgress(n, 100), n);
+      assert.equal(await status(page).textContent(), `Uploading KTX2 — ${n}%`);
+    }
+    await page.clock.fastForward(80_000);
+    await page.evaluate(() => { uploadProgress(40, 100); uploadProgress(25, 100); });
+    await page.clock.fastForward(41_000);
+    assert.match(await status(page).textContent(), /40 bytes.*No upload progress for two minutes/);
+    await page.evaluate(() => uploadProgress(60, undefined));
+    assert.match(await status(page).textContent(), /60 bytes/);
+    assert.equal(await page.locator("progress").getAttribute("value"), null);
+    if (outcome === "confirm") await page.evaluate(() => bodySent());
+    else await page.evaluate(() => uploadProgress(100, 100));
+    assert.equal(await status(page).textContent(), "Waiting for Foundry to confirm…");
+    if (outcome !== "deny") {
+      await page.evaluate(() => answer("silent"));
+      assert.deepEqual(await page.evaluate(p => [files.get(p), fieldA.value], output), [[11, 22, 33], source]);
+    }
     await page.evaluate(() => dialog.close());
     await page.clock.fastForward(90_000);
-    await page.evaluate(() => uploadProgress(2, 3));
-    await page.clock.fastForward(90_000);
-    assert.equal(await status(page).textContent(), "Finishing upload");
-    // The writer creates the sibling, then sends no acknowledgement. Repeated byte counts are idle.
-    await page.evaluate(() => { answer("silent"); uploadProgress(2, 3); });
-    await page.clock.fastForward(35_000);
-    const message = "Creation unconfirmed. Timed out waiting for a response.";
-    assert.equal(await status(page).textContent(), message);
-    await page.evaluate(late => { uploadProgress(3, 3); window[late](); }, lateReply);
-    assert.equal(await status(page).textContent(), message);
-    assert.ok(await page.locator("progress").isHidden());
-    await page.evaluate(() => dialog.close());
-    assert.equal(await page.locator("dialog").count(), 0);
-    assert.deepEqual(await page.evaluate(([s, p]) => [files.get(s), files.get(p), uploads.length,
-      browses, selections, fieldA.value, fieldB.value, persisted], [source, output]),
-      [input, [11, 22, 33], 1, [], [], source, "other.webp", source]);
+    await page.evaluate(() => { bodySent(); uploadProgress(100, 100); });
+    await page.clock.fastForward(31_000);
+    assert.match(await status(page).textContent(), /Confirmation delayed.*may already be saved/);
+    if (outcome === "dismiss") {
+      await page.getByRole("button", {name: "Close", exact: true}).click();
+      assert.equal(await page.locator("dialog").count(), 0);
+    }
+    await page.evaluate(outcome => {
+      if (outcome === "deny") answer("denied");
+      else if (outcome === "lost") rejectLate();
+      else confirmLate();
+    }, outcome);
+    if (outcome !== "dismiss") {
+      await page.waitForFunction(() => document.querySelector("progress").hidden);
+      const message = await status(page).textContent();
+      if (outcome === "confirm") assert.equal(message, `Saved ${output} (3 bytes).`);
+      else if (outcome === "deny") assert.equal(message, "Upload rejected. Permission denied");
+      else assert.ok(message.includes(output) && message.includes("Creation unconfirmed"));
+    }
+    await page.evaluate(() => { uploadProgress(1, 2); bodySent(); });
+    const applied = outcome === "confirm";
+    assert.deepEqual(await page.evaluate(([s, p]) => [uploadSignal.aborted, files.get(s), files.get(p), uploads.length,
+      browses.length, selections, fieldA.value, fieldB.value, persisted], [source, output]),
+      [true, input, outcome === "deny" ? undefined : [11, 22, 33], 1, Number(applied), applied ? [output] : [],
+        applied ? output : source, "other.webp", source]);
   });
 }
 

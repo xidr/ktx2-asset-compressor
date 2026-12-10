@@ -31,6 +31,8 @@ export async function loadInstalledFilePicker(page, installRoot) {
     document.head.append(map);
     const {default: FilePicker} = await import(path);
     window.CONFIG = {ux: {FilePicker}};
+    foundry.applications.apps = {FilePicker};
+    game.release = {generation: 14, build: 371};
   }, path);
 }
 
