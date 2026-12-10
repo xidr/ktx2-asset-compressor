@@ -163,11 +163,10 @@ for (const locale of ["en", "ru"]) {
     assert.equal(await page.locator('[name="preset"] option:checked').textContent(),
       locale === "en" ? "Higher detail (UASTC)" : "Больше деталей (UASTC)");
     assert.ok(await page.locator('option[value="etc1s"]').isDisabled());
-    assert.equal(await page.locator('dialog [role="status"]').textContent(),
-      await page.evaluate(() => [
-        game.i18n.localize("ktx2-asset-compressor.dialog.stripWarning"),
-        game.i18n.format("ktx2-asset-compressor.dialog.rendererLimitWarning", {width: 12800, height: 1125, limit: 4096})
-      ].join(" ")));
+    assert.equal(await page.locator('[data-setting="preset"] [data-reason]').textContent(),
+      await page.evaluate(() => game.i18n.localize("ktx2-asset-compressor.dialog.stripWarning")));
+    assert.equal(await page.locator('dialog [role="status"]').textContent(), await page.evaluate(() =>
+      game.i18n.format("ktx2-asset-compressor.dialog.rendererLimitWarning", {width: 12800, height: 1125, limit: 4096})));
     await page.evaluate(() => {
       const status = document.querySelector('dialog [role="status"]');
       const bar = document.querySelector("dialog progress");

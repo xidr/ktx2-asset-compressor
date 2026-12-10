@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {test} from "node:test";
+import {action, fixture, readPath} from "./picker-fixture.mjs";
+
+const open = page => page.locator('[data-name="An Inn.WeBp"] ' + action).click();
+const settingNames = ["preset", "mipmaps", "useField"];
+const selector = name => `dialog [name="${name}"]`;
+const popup = page => page.getByRole("tooltip");
+const noHint = async page => assert.equal(await popup(page).count(), 0);
+
+async function clock(page) {
+  await page.clock.install({time: new Date("2026-01-01T00:00:00Z")});
+  await page.clock.pauseAt(new Date("2026-01-01T00:01:00Z"));
+}
+
+// Read the computed name and description exposed by Chromium to assistive technology.
+async function accessible(session, selector, name, description) {
+  const {root} = await session.send("DOM.getDocument");
+  const {nodeId} = await session.send("DOM.querySelector", {nodeId: root.nodeId, selector});
+  const {nodes: [node]} = await session.send("Accessibility.getPartialAXTree", {nodeId, fetchRelatives: false});
+  assert.equal(node.name?.value, name, selector);
+  assert.equal(node.description?.value, description, selector);
+}
+
+async function delayedHint(page, expected) {
+  await page.clock.runFor(999);
+  await noHint(page);
+  await page.clock.runFor(1);
+  assert.deepEqual(await popup(page).allTextContents(), [expected]);
+}
+
+async function focused(page, selector) {
+  assert.ok(await page.locator(selector).evaluate(el => el === el.ownerDocument.activeElement), selector);
+}
+
+for (const locale of ["en", "ru"]) {
+  const catalog = JSON.parse(await readFile(new URL(`../lang/${locale}.json`, import.meta.url)));
+  const strings = catalog["ktx2-asset-compressor"].dialog;
+
+  test(`${locale} pointer passes, keyboard traversal and Escape preserve setting descriptions and preferences`, async t => {
+    const page = await fixture(t, {locale});
+    const ax = await page.context().newCDPSession(page);
+    await open(page);
+    await clock(page);
+    const frameClose = page.getByRole("button", {name: "Close window"});
+    await frameClose.focus();
+    for (const name of settingNames) {
+      const field = selector(name);
+      const hint = strings[name + "Hint"];
+      await accessible(ax, field, strings[name], hint);
+      await page.locator(field).hover();
+      await page.clock.runFor(500);
+      await noHint(page);
+      await frameClose.hover();
+      await page.clock.runFor(600);
+      await noHint(page);
+      await page.locator(field).hover();
+      await delayedHint(page, hint);
+      await popup(page).hover();
+      await page.clock.runFor(1000);
+      assert.equal(await popup(page).textContent(), hint);
+      await page.keyboard.press("Escape");
+      await focused(page, '[aria-label="Close window"]');
+      await accessible(ax, field, strings[name], hint);
+      await frameClose.hover();
+      await noHint(page);
+    }
+
+    for (const [key, names] of [["Tab", settingNames], ["Shift+Tab", [...settingNames].reverse()]]) {
+      if (key === "Shift+Tab") await page.locator(selector("restore")).focus();
+      for (const name of names) {
+        const field = selector(name);
+        await page.keyboard.press(key);
+        await focused(page, field);
+        await page.clock.runFor(500);
+        await page.locator(field).hover(); // Combining focus and hover shares the original deadline.
+        await page.clock.runFor(499);
+        await noHint(page);
+        await page.clock.runFor(1);
+        assert.deepEqual(await popup(page).allTextContents(), [strings[name + "Hint"]]);
+        await frameClose.hover();
+        assert.equal(await popup(page).count(), 1);
+        await page.keyboard.press("Escape");
+        await page.clock.runFor(1100);
+        await noHint(page);
+        await focused(page, field);
+        await accessible(ax, field, strings[name], strings[name + "Hint"]);
+      }
+    }
+    assert.deepEqual(await page.evaluate(() => writes), []);
+    const mipmaps = page.locator(selector("mipmaps"));
+    await mipmaps.hover();
+    await delayedHint(page, strings.mipmapsHint);
+    await mipmaps.click();
+    assert.equal(await mipmaps.isChecked(), false);
+    assert.deepEqual(await page.evaluate(() => writes), [{preset: "etc1s", mipmaps: false, useField: true}]);
+  });
+
+  for (const unavailable of ["etc1s", "all"]) {
+    test(`${locale} exposes ${unavailable} unavailable and the standalone field reason by pointer and keyboard`, async t => {
+      const page = await fixture(t, {locale});
+      const ax = await page.context().newCDPSession(page);
+      const bounds = {maxWidth: 7000, maxHeight: 6800, maxPixels: 15000000};
+      const inspection = unavailable === "etc1s"
+        ? {path: "uastc-strips", reason: "within-strip-bounds", width: 6000, height: 2200}
+        : {path: "unsupported", reason: "outside-strip-bounds", width: 7020, height: 3000};
+      Object.assign(inspection, {stripBounds: bounds, singlePassPixelLimit: 12582912});
+      await page.route("**/" + readPath, route => route.fulfill({body: Buffer.from([1])}));
+      await page.evaluate(inspection => {
+        fieldA.picker = undefined;
+        picker.constructor = {upload() { throw Error("Unexpected upload"); }};
+        window.Worker = class {
+          postMessage({type, jobId}) {
+            if (type !== "inspect") throw Error("Unexpected encoding");
+            this.onmessage({data: {type, jobId, inspection}});
+          }
+          terminate() {}
+        };
+      }, inspection);
+      await open(page);
+      const preset = selector("preset");
+      const presetRow = '[data-setting="preset"]';
+      const reason = unavailable === "etc1s" ? strings.stripWarning
+        : strings.outsideStripBounds.replace(/\{(\w+)\}/g, (_, key) => ({...inspection, ...bounds})[key]);
+      await page.locator(presetRow + " [data-reason]").waitFor();
+      assert.equal(await page.locator(presetRow + " [data-reason]").textContent(), reason);
+      const rejected = unavailable === "all";
+      const presetHint = rejected ? reason : strings.presetHint + " " + reason;
+      await accessible(ax, preset, strings.preset, presetHint);
+      assert.equal(await page.locator(preset).isDisabled(), rejected);
+      if (rejected) await accessible(ax, presetRow, strings.preset, reason);
+      else {
+        const option = page.locator(preset + ' option[value="etc1s"]');
+        assert.ok(await option.isDisabled());
+        assert.equal(await option.textContent(), strings.smaller);
+        assert.equal(await option.evaluate(el => el.ownerDocument
+          .getElementById(el.getAttribute("aria-describedby")).textContent), reason);
+      }
+      const standalone = '[data-setting="useField"]';
+      assert.ok(await page.locator(selector("useField")).isDisabled());
+      await accessible(ax, selector("useField"), strings.useField, strings.noField);
+      await accessible(ax, standalone, strings.useField, strings.noField);
+      await clock(page);
+      const frameClose = page.getByRole("button", {name: "Close window"});
+      await frameClose.focus();
+      for (const [field, text] of [[rejected ? presetRow : preset, presetHint], [standalone, strings.noField]]) {
+        // A disabled input still participates in pointer hit testing through its containing row.
+        await page.locator(field === standalone ? selector("useField") : preset).hover({force: true});
+        await delayedHint(page, text);
+        await frameClose.hover();
+        await noHint(page);
+        await page.keyboard.press("Tab");
+        if (field === standalone && !rejected) await page.keyboard.press("Tab"); // Enabled mipmaps intervenes.
+        await focused(page, field);
+        await delayedHint(page, text);
+        await page.keyboard.press("Escape");
+        await noHint(page);
+        await focused(page, field);
+      }
+      assert.deepEqual(await page.evaluate(() => writes), []);
+    });
+  }
+}
+
+test("pending Escape, target changes, rerender and close cancel hint timers and listeners", async t => {
+  const page = await fixture(t);
+  await open(page);
+  await clock(page);
+  const preset = page.locator(selector("preset"));
+  const mipmaps = page.locator(selector("mipmaps"));
+  await preset.focus();
+  await page.clock.runFor(500);
+  await page.keyboard.press("Escape");
+  await page.clock.runFor(1000);
+  await noHint(page);
+  await focused(page, selector("preset"));
+  await page.keyboard.press("Tab");
+  await page.clock.runFor(500);
+  await page.keyboard.press("Shift+Tab");
+  await page.clock.runFor(500);
+  await noHint(page);
+  await page.clock.runFor(500);
+  assert.equal(await popup(page).count(), 1);
+  await page.evaluate(() => dialog.render());
+  await noHint(page);
+
+  await mipmaps.focus();
+  await page.clock.runFor(500);
+  await page.evaluate(() => {
+    window.oldRow = dialog.element.querySelector('[data-setting="mipmaps"]');
+    dialog.render();
+    // A disconnected stale row must have released its listeners. Reinsert and exercise it.
+    document.body.append(oldRow);
+    oldRow.dispatchEvent(new PointerEvent("pointerenter"));
+  });
+  await page.clock.runFor(1100);
+  await noHint(page);
+  await page.evaluate(() => oldRow.remove());
+  await preset.focus();
+  await page.clock.runFor(500);
+  await page.evaluate(() => dialog.close());
+  await page.clock.runFor(1000);
+  await noHint(page);
+  await open(page);
+  await mipmaps.focus();
+  await page.clock.runFor(1000);
+  assert.equal(await popup(page).count(), 1);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.deepEqual(await page.evaluate(() => writes), []);
+});
+
+test("a picker in a detached window owns its descriptions, popup and Escape handling", async t => {
+  const page = await fixture(t, {locale: "ru"});
+  const created = page.waitForEvent("popup");
+  await page.evaluate(() => {
+    const child = window.open("about:blank");
+    child.document.body.append(picker.element);
+    render();
+  });
+  const child = await created;
+  try {
+    await child.addStyleTag({content: await readFile(new URL("../styles/file-picker.css", import.meta.url), "utf8")});
+    await open(child);
+    await clock(child);
+    const mipmaps = child.locator(selector("mipmaps"));
+    await mipmaps.focus();
+    const text = await mipmaps.evaluate(el => el.ownerDocument.getElementById(el.getAttribute("aria-describedby")).textContent);
+    await delayedHint(child, text);
+    await noHint(page);
+    await popup(child).hover();
+    await child.keyboard.press("Escape");
+    await focused(child, selector("mipmaps"));
+    await noHint(child);
+
+    await child.getByRole("button", {name: "Close window"}).hover();
+    await child.keyboard.press("Shift+Tab");
+    await child.clock.runFor(500);
+    await page.evaluate(() => {
+      const from = dialog.element.ownerDocument;
+      document.body.append(dialog.element);
+      dialog._onAttach(from, document);
+    });
+    await page.clock.runFor(1000);
+    await noHint(page);
+    await page.locator(selector("mipmaps")).focus();
+    await delayedHint(page, text);
+    await page.evaluate(() => {
+      const to = picker.element.ownerDocument;
+      to.body.append(dialog.element);
+      dialog._onDetach(document, to);
+    });
+    await noHint(page);
+    await noHint(child);
+    await mipmaps.focus();
+    await delayedHint(child, text);
+    await child.keyboard.press("Escape");
+    await focused(child, selector("mipmaps"));
+    assert.deepEqual(await page.evaluate(() => writes), []);
+  } finally { await child.close(); }
+});

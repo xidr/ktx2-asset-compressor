@@ -346,7 +346,8 @@ for (const locale of ["en", "ru"]) {
     const etc1s = preset.locator('[value="etc1s"]');
     const close = () => page.locator('dialog [data-action="dismiss"]').click();
     const small = () => page.locator('#picker [data-path="maps/other.webp"] button').click();
-    const warning = locale === "en" ? "This map exceeds the Smaller file limit." : "Эта карта превышает ограничение";
+    const warning = await page.evaluate(() => game.i18n.localize("ktx2-asset-compressor.dialog.stripWarning"));
+    const presetReason = page.locator('[data-setting="preset"] [data-reason]');
     if (locale === "ru") {
       await small();
       await ready(page);
@@ -363,7 +364,7 @@ for (const locale of ["en", "ru"]) {
     assert.ok(await page.locator("progress").isVisible());
     await page.evaluate(inspection => inspectReply(inspection), stripInspection);
     await ready(page);
-    assert.ok((await status(page).textContent()).includes(warning));
+    assert.equal(await presetReason.textContent(), warning);
     assert.equal(await preset.inputValue(), "uastc");
     assert.ok(await etc1s.isDisabled());
     assert.equal(await page.evaluate(() => writes.length), locale === "en" ? 0 : 1);
@@ -376,7 +377,7 @@ for (const locale of ["en", "ru"]) {
     await mipmaps.uncheck();
     assert.deepEqual(await page.evaluate(() => writes.at(-1)), {preset: "etc1s", mipmaps: false, useField: true});
     await page.evaluate(() => dialog.render());
-    assert.ok((await status(page).textContent()).includes(warning));
+    assert.equal(await presetReason.textContent(), warning);
     await page.locator("dialog form").evaluate(form => form.requestSubmit());
     await page.waitForFunction(() => window.workerReply);
     const [inspect, encode] = await page.evaluate(() => workerRequests.slice(-2));
@@ -434,8 +435,10 @@ for (const locale of ["en", "ru"]) {
         reason: bounds ? "outside-strip-bounds" : "above-single-pass-limit"
       });
       await open(page);
-      await waitForStage(page, "6971 × 3091");
-      const message = await status(page).textContent();
+      const reason = page.locator('[data-setting="preset"] [data-reason]');
+      await reason.waitFor();
+      const message = await reason.textContent();
+      assert.ok(message.includes("6971 × 3091"));
       assert.ok(message.includes(locale === "en" ? "exceeds" : "превышает"));
       for (const limit of bounds ? Object.values(bounds) : [stripInspection.singlePassPixelLimit]) {
         assert.ok(message.includes(String(limit)));
@@ -591,7 +594,7 @@ for (const scenario of ["unchecked", "standalone", "closed tile", "replaced pick
     const {page} = await jobFixture(t, {bound: scenario !== "standalone"});
     await open(page);
     if (scenario === "unchecked") await page.getByLabel("Use it in the current field").uncheck();
-    if (scenario === "standalone") assert.equal(await page.getByLabel("Use it in the current field").isDisabled(), true);
+    if (scenario === "standalone") assert.equal(await page.getByRole("checkbox", {name: "Use it in the current field"}).isDisabled(), true);
     await convert(page);
     await page.waitForFunction(() => window.workerReply);
     await page.evaluate(scenario => {

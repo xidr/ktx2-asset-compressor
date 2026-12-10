@@ -244,7 +244,7 @@ test("preferences follow the GM and world and survive a standalone picker", asyn
   }
   await page.evaluate(() => { fieldA.picker = undefined; });
   await openOptions(page);
-  assert.equal(await page.getByLabel("Use it in the current field").isDisabled(), true);
+  assert.equal(await page.getByRole("checkbox", {name: "Use it in the current field"}).isDisabled(), true);
   assert.equal(await page.getByText("This picker has no associated field.").isVisible(), true);
   await page.getByLabel("Mipmaps").uncheck();
   await closeOptions(page);

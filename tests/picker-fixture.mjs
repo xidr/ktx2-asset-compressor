@@ -98,6 +98,7 @@ export async function fixture(t, {mode = "details", locale = "en", isGM = true, 
         window.dialog = this;
       }
       render() {
+        const document = this.config.content.ownerDocument;
         if (!this.element) {
           this.element = document.createElement("dialog");
           document.body.append(this.element);
@@ -126,6 +127,8 @@ export async function fixture(t, {mode = "details", locale = "en", isGM = true, 
         this.dispatchEvent(new Event("render"));
         return this;
       }
+      _onDetach() {}
+      _onAttach() {}
       async close() { this.element.remove(); return this; }
     }
     window.foundry = {utils: {encodeURL(path) {

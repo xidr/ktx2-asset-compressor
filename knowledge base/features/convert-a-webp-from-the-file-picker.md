@@ -19,6 +19,7 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 |---|---|
 | Browse an eligible WebP as a GM | Each WebP row has a **Convert to KTX2** button in the native picker views. Follow Dynamic Token Mask’s row controls so clicking the button opens the dialog for that exact file and ordinary selection and dragging still work. Players can use converted assets and have no conversion action. |
 | Open the dialog | Preview the source and a fresh same-folder `<stem>-<uuid>.ktx2`. Keep that destination for the conversion. The initial preset is **Smaller file** (ETC1S), with **Higher detail** (UASTC) available. **Mipmaps** and **Use it in the current field** start checked. Conversion always retains the original WebP. |
+| Inspect a setting | The preset, mipmaps and field controls have immediate English or Russian accessible descriptions. Hover or focus for one second to show the hint. Move onto the hint to keep reading. Escape dismisses it and preserves focus and preferences. |
 | Preview a basename that native multipart upload would change | Show why the WebP must be renamed and disable **Convert**. Attempting to submit leaves the field and files intact and sends zero uploads. |
 | Change options, close the dialog and reopen it | Foundry remembers each change for this GM in this world, including the field checkbox, even when the GM closes the dialog before converting. **Restore defaults** displays and saves the original values. |
 | Press **Convert** | Start encoding only on this action. Show the current stage and a progress bar through reading, encoding and upload. Use an indeterminate bar when a stage cannot report measurable progress. Keep the picker responsive and prevent duplicate submissions from the dialog. |
@@ -42,6 +43,8 @@ Before **Convert**, the dialog warns if either dimension exceeds the active GM r
 Integrate the previewed UUID path with native FilePicker upload under ordinary GM permissions. Two GMs can save independent outputs for the same WebP. The maintainer accepts the residual risk that requests racing for an identical generated name can replace one another’s bytes. The live pilot follows passing integrated checks. [Accepted decision](../decisions/2026-12-09-uuid-sibling-native-upload.md) · [Delivery dependencies](../architecture/architecture-delivery-plan.md#native-upload-integration)
 
 ## Implementation and evidence
+
+The dialog keeps the worker’s preset availability reason visible beside the select. A GM can Tab to the explanation even when every preset is disabled. A standalone picker exposes its missing-field explanation the same way. The dialog owns the hint and its timer in the picker’s window and releases them on rerender or close. [Hint contract](../architecture/diagrams/04-component-implementation/conversion-preview-and-upload.md#one-second-settings-hints) · [Browser coverage](../../tests/setting-hints.test.mjs)
 
 In a Chromium File Picker test with a 12,800 × 12,800 WebP and the shipped encoder, the Russian dialog advanced from 0% to 100% with mipmaps enabled (14 levels) and disabled (one level). The saved KTX2 in each run matched the SHA-256 digest from the corresponding size qualification.
 

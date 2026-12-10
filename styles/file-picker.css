@@ -26,3 +26,22 @@
   inset-block-end: 0.25rem;
   z-index: 1;
 }
+
+.ktx2-setting-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(320px, 100vw);
+  box-sizing: border-box;
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: 4px;
+  background: var(--color-cool-5-90, #211e20);
+  color: var(--color-light-1, #fff);
+  font-family: var(--font-body, sans-serif);
+  font-size: var(--font-size-14, 0.875rem);
+  line-height: var(--font-size-16, 1rem);
+  box-shadow: 0 0 4px #000;
+  overflow-wrap: break-word;
+}

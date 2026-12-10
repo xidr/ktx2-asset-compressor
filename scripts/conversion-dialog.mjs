@@ -2,6 +2,7 @@ import {inspectWebP} from "./encoder.mjs";
 import {finishInPicker} from "./file-picker.mjs";
 import {prepareDestination, supportsUploadFilename} from "./native-upload.mjs";
 import {DEFAULT_OPTIONS, readPreferences, savePreferences} from "./preferences.mjs";
+import {bindSettingHints} from "./setting-hints.mjs";
 
 const prefix = "ktx2-asset-compressor.dialog.";
 const label = key => game.i18n.localize(prefix + key);
@@ -64,15 +65,16 @@ function dialogContent(document, context, sibling, uploadWarning) {
       <dt data-label="source"></dt><dd data-path="source"></dd>
       <dt data-label="sibling"></dt><dd data-path="sibling"></dd>
     </dl>
-    <label><span data-label="preset"></span>
+    <div data-setting="preset"><label><span data-label="preset"></span>
       <select name="preset">
         <option value="etc1s" data-label="smaller"></option>
         <option value="uastc" data-label="detail"></option>
       </select>
-    </label>
-    <label><input type="checkbox" name="mipmaps"> <span data-label="mipmaps"></span></label>
-    <label><input type="checkbox" name="useField"> <span data-label="useField"></span></label>
-    <p data-label="noField"></p>
+    </label><span hidden data-label="presetHint"></span><p hidden data-reason aria-live="polite"></p></div>
+    <div data-setting="mipmaps"><label><input type="checkbox" name="mipmaps"> <span data-label="mipmaps"></span></label>
+      <span hidden data-label="mipmapsHint"></span></div>
+    <div data-setting="useField"><label><input type="checkbox" name="useField"> <span data-label="useField"></span></label>
+      <span hidden data-label="useFieldHint"></span><p data-reason data-label="noField"></p></div>
     <button type="button" name="restore" data-label="restore"></button>
     <p data-upload-warning></p>
     <div role="status" aria-live="polite"></div>
@@ -97,6 +99,8 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   #controller;
   #job;
   #strips = false;
+  #presetReason = "";
+  #hints;
   #stage = "idle";
   #message = "";
   #fraction;
@@ -126,7 +130,9 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   }
 
   #bindOptions() {
-    const {preset, mipmaps, useField, restore} = this.element.querySelector("form").elements;
+    const form = this.element.querySelector("form");
+    this.#bindHints(form);
+    const {preset, mipmaps, useField, restore} = form.elements;
     const change = changes => {
       if (this.#stage !== "idle" && this.#stage !== "ready") return;
       this.#options = {...this.#options, ...changes};
@@ -145,6 +151,23 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     else this.#display();
   }
 
+  #bindHints(form) {
+    this.#hints?.destroy();
+    this.#hints = bindSettingHints(form);
+    this.#hints.update(this.#presetReason);
+  }
+
+  // ApplicationV2 can adopt the existing form into another document after render.
+  _onDetach(from, to) {
+    super._onDetach(from, to);
+    this.#bindHints(this.element.querySelector("form"));
+  }
+
+  _onAttach(from, to) {
+    super._onAttach(from, to);
+    this.#bindHints(this.element.querySelector("form"));
+  }
+
   get #effectivePreset() {
     return this.#strips ? "uastc" : this.#options.preset;
   }
@@ -154,7 +177,10 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     const {preset, mipmaps, useField, restore} = form.elements;
     const locked = this.#stage !== "idle" && this.#stage !== "ready";
     if (this.#stage === "size-rejected") {
-      preset.replaceChildren(new Option(label("noPresetForSize"), ""));
+      const option = form.ownerDocument.createElement("option");
+      option.textContent = label("noPresetForSize");
+      option.value = "";
+      preset.replaceChildren(option);
     } else {
       preset.querySelector('[value="etc1s"]').disabled = this.#strips;
       preset.value = this.#effectivePreset;
@@ -163,6 +189,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     useField.checked = Boolean(this.#context.binding && this.#options.useField);
     preset.disabled = mipmaps.disabled = restore.disabled = locked;
     useField.disabled = locked || !this.#context.binding;
+    this.#hints.update(this.#presetReason);
     form.querySelector('[data-action="convert"]').disabled = this.#stage !== "ready";
     form.querySelector('[role="status"]').textContent = this.#message;
     const progress = form.querySelector("progress");
@@ -208,24 +235,24 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       this.#enter("checking");
       const job = await inspectWebP(source, signal);
       signal.throwIfAborted();
-      const {path, width, height, singlePassPixelLimit, stripBounds} = job.inspection;
+      const {path, reason, width, height, singlePassPixelLimit, stripBounds} = job.inspection;
       if (path === "single-pass" || path === "uastc-strips") {
         this.#job = job;
         this.#strips = path === "uastc-strips";
-        const messages = this.#strips ? [label("stripWarning")] : [];
+        this.#presetReason = this.#strips ? label("stripWarning") : "";
         const limit = rendererTextureLimit();
         if (limit !== undefined && (width > limit || height > limit)) {
-          messages.push(format("rendererLimitWarning", {width, height, limit}));
-        }
-        this.#message = messages.join(" ");
+          this.#message = format("rendererLimitWarning", {width, height, limit});
+        } else this.#message = "";
         this.#stage = "ready";
       } else {
         job.close();
         this.#controller = undefined;
         this.#stage = "size-rejected";
-        this.#message = stripBounds
+        this.#presetReason = reason === "outside-strip-bounds"
           ? format("outsideStripBounds", {width, height, ...stripBounds})
           : format("aboveSinglePassLimit", {width, height, singlePassPixelLimit});
+        this.#message = "";
       }
     } catch (error) {
       if (signal.aborted) return;
@@ -344,6 +371,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       ui.notifications.info(label("cancelled"));
     }
     this.#stage = "closed";
+    this.#hints?.destroy();
     this.#controller?.abort();
     this.#controller = undefined;
     this.#job = undefined;
