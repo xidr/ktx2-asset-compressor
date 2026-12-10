@@ -10,6 +10,7 @@ import {checkStripTexture, prepareStripMap} from "./strip-qualification.mjs";
 
 const root = new URL("../", import.meta.url);
 const bundle = "vendor/basis-universal/";
+const zstdBinding = "vendor/zstd-codec/zstd-codec-binding-wasm.js";
 const prefix = "/foundry/modules/ktx2-asset-compressor/";
 const origin = "http://encoder.test";
 let browser;
@@ -104,6 +105,7 @@ for (const preset of ["etc1s", "uastc"]) {
       assert.ok(encoded.detached);
       assert.equal(encoded.mainFactory, "undefined");
       assert.ok(files.includes(bundle + "basis_encoder.wasm"));
+      assert.ok(!files.includes(zstdBinding));
       const bytes = Uint8Array.from(encoded.bytes);
       if (process.env.KTX_CLI) execFileSync(process.env.KTX_CLI, ["validate", "--warnings-as-errors", "-"], {input: bytes});
       const output = inspectKtx2(bytes);
@@ -131,6 +133,7 @@ for (const mipmaps of [false, true]) {
     assert.deepEqual([inspection.width, inspection.height, inspection.path, inspection.buildId],
       [5743, 2191, "uastc-strips", "basis-v2_50-wasm32-48d4e39c"]);
     assert.equal(files.filter(path => path === bundle + "basis_encoder.wasm").length, 1);
+    assert.ok(!files.includes(zstdBinding));
     assert.equal(reference.length, mipmaps ? 13 : 1);
     const [download] = await Promise.all([page.waitForEvent("download"), page.evaluate(url => {
       const link = document.createElement("a");
@@ -161,6 +164,49 @@ for (const mipmaps of [false, true]) {
     if (process.env.KTX_CLI) execFileSync(process.env.KTX_CLI, ["validate", "--warnings-as-errors", path]);
   });
 }
+
+test("shipped compact strips encode a Zstandard frame for each mip", {timeout: 180000}, async t => {
+  const {page, files} = await fixture(t);
+  const inspection = await page.evaluate(async () => {
+    const canvas = new OffscreenCanvas(4097, 3072); // Just above the single-pass ceiling.
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, canvas.width, canvas.height / 2);
+    ctx.fillStyle = "rgba(0,255,0,0.5)";
+    ctx.fillRect(0, canvas.height / 2, canvas.width, canvas.height / 2);
+    const source = await canvas.convertToBlob({type: "image/webp", quality: 1});
+    window.stripJob = await inspectWebP(await source.arrayBuffer());
+    return stripJob.inspection;
+  });
+  assert.equal(inspection.compactAvailable, true);
+  assert.ok(!files.includes(zstdBinding));
+  const bytes = Buffer.from(await page.evaluate(async () =>
+    Array.from(new Uint8Array(await stripJob.encode({preset: "uastc-zstd", mipmaps: true})))));
+  assert.equal(files.filter(path => path === zstdBinding).length, 1);
+  assert.equal(bytes.readUInt32LE(44), 2);
+  const levels = bytes.readUInt32LE(40);
+  assert.equal(levels, 13);
+  const reference = [];
+  let end = bytes.length;
+  for (let i = 0; i < levels; i++) {
+    const width = Math.max(1, inspection.width >> i), height = Math.max(1, inspection.height >> i);
+    const entry = 80 + 24 * i;
+    const offset = Number(bytes.readBigUInt64LE(entry));
+    const length = Number(bytes.readBigUInt64LE(entry + 8));
+    assert.equal(bytes.readBigUInt64LE(entry + 16), BigInt(16 * Math.ceil(width / 4) * Math.ceil(height / 4)));
+    assert.equal(offset + length, end);
+    assert.equal(bytes.readUInt32LE(offset), 0xfd2fb528);
+    end = offset;
+    const samples = height < 8 ? [] : [
+      {x: 0, y: height >> 2, rgba: [255, 0, 0, 255]},
+      {x: 0, y: (3 * height) >> 2, rgba: [0, 255, 0, 128]}
+    ];
+    reference.push({width, height, samples});
+  }
+  assert.equal(end, bytes.readUInt32LE(48) + bytes.readUInt32LE(52));
+  if (process.env.KTX_CLI) execFileSync(process.env.KTX_CLI, ["validate", "--warnings-as-errors", "-"], {input: bytes});
+  checkStripTexture(basis, bytes, reference);
+});
 
 test("worker rejects animation and malformed WebP and reports decode failures", async t => {
   const {page, files} = await fixture(t);
@@ -350,7 +396,7 @@ for (const preset of ["etc1s", "uastc"]) {
     }, preset);
     assert.deepEqual(result.inspection, {
       jobId: 1, width: 4096, height: 3072, buildId: "basis-v2_50-wasm32-48d4e39c",
-      singlePassPixelLimit: 12582912, stripBounds, path: "single-pass", reason: "within-limit"
+      singlePassPixelLimit: 12582912, stripBounds, path: "single-pass", reason: "within-limit", compactAvailable: false
     });
     assert.deepEqual(result.dimensions, [4096, 3072]);
     assert.equal(result.levels, 1);

@@ -18,6 +18,17 @@ async function loadEncoder() {
   return {basis, profile: wasm32};
 }
 
+async function loadZstd() {
+  importScripts("../vendor/zstd-codec/zstd-codec-binding-wasm.js");
+  const binding = {};
+  await new Promise((resolve, reject) => {
+    binding.onRuntimeInitialized = resolve;
+    binding.onAbort = reject;
+    Module(binding);
+  });
+  return binding;
+}
+
 function routeImage({width, height}, profile) {
   const pixels = width * height;
   if (pixels <= profile.singlePassPixelLimit) return {path: "single-pass", reason: "within-limit"};
@@ -214,7 +225,8 @@ self.addEventListener("message", async ({data}) => {
       if (phase !== "inspecting") return;
       const {path, reason} = routeImage(frame, profile);
       const {buildId, singlePassPixelLimit, stripBounds} = profile;
-      const inspection = {jobId, width: frame.width, height: frame.height, buildId, singlePassPixelLimit, stripBounds, path, reason};
+      const inspection = {jobId, width: frame.width, height: frame.height, buildId, singlePassPixelLimit,
+        stripBounds, path, reason, compactAvailable: path === "uastc-strips"};
       job = {jobId, source, basis, profile, inspection};
       phase = "ready";
       self.postMessage({type, jobId, inspection});
@@ -234,8 +246,11 @@ self.addEventListener("message", async ({data}) => {
     }
     const path = requireSupportedPath(route, profile);
     const {preset, mipmaps} = data;
-    if (!["etc1s", "uastc"].includes(preset) || typeof mipmaps !== "boolean") throw new Error("Invalid encoding options.");
-    if (path === "uastc-strips" && preset !== "uastc") throw new Error("Strip encoding requires UASTC.");
+    const compact = preset === "uastc-zstd" && inspection.compactAvailable;
+    if ((!compact && preset !== "etc1s" && preset !== "uastc") || typeof mipmaps !== "boolean") {
+      throw new Error("Invalid encoding options.");
+    }
+    if (path === "uastc-strips" && preset === "etc1s") throw new Error("Strip encoding requires UASTC.");
     stage = "decode";
     const image = await decodeSource(source, frame, path, profile);
     try {
@@ -244,9 +259,16 @@ self.addEventListener("message", async ({data}) => {
       let bytes;
       if (path === "uastc-strips") {
         importScripts("encoder-strips.js");
-        bytes = encodeUastcStrips(basis, image, mipmaps, (completed, total) => {
+        const progress = (completed, total) => {
           self.postMessage({type: "encode-progress", jobId, completed, total});
-        });
+        };
+        if (compact) {
+          const zstd = await loadZstd();
+          if (phase !== "encoding") return;
+          bytes = encodeZstdStrips(basis, image, mipmaps, progress, zstd);
+        } else {
+          bytes = encodeUastcStrips(basis, image, mipmaps, progress);
+        }
       } else {
         bytes = encodePixels(basis, image, preset, mipmaps);
       }

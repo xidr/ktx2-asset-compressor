@@ -389,11 +389,15 @@ for (const locale of ["en", "ru"]) {
     await page.evaluate(() => dialog.render());
     await attemptBlockedSubmit(page);
     assert.ok(await page.locator("progress").isVisible());
+    assert.equal(await preset.locator('[value="uastc-zstd"]').count(), 0);
     await page.evaluate(inspection => inspectReply(inspection), stripInspection);
     await ready(page);
     assert.equal(await presetReason.textContent(), warning);
     assert.equal(await preset.inputValue(), "uastc");
     assert.ok(await etc1s.isDisabled());
+    assert.equal(await preset.locator('[value="uastc-zstd"]').count(), 0);
+    assert.equal(await page.locator('[data-label="presetHint"]').textContent(),
+      await page.evaluate(() => game.i18n.localize("ktx2-asset-compressor.dialog.rawStripHint")));
     assert.equal(await page.evaluate(() => writes.length), locale === "en" ? 0 : 1);
     if (locale === "ru") {
       await page.locator('dialog [name="restore"]').click();
@@ -427,6 +431,59 @@ for (const locale of ["en", "ru"]) {
     await close();
     assert.deepEqual(await page.evaluate(() => [terminated, workerRequests.filter(r => r.type === "inspect").length,
       uploads, selections, fieldA.value]), [locale === "en" ? 2 : 3, locale === "en" ? 2 : 3, [], [], source]);
+  });
+}
+
+for (const [locale, submitted] of [["en", "uastc-zstd"], ["ru", "uastc"]]) {
+  test(`${locale} compact-capable strip dialog dispatches the selected ${submitted} preset for this file only`, async t => {
+    const {page} = await jobFixture(t, {locale});
+    const restoreDefaults = submitted === "uastc";
+    const preset = page.locator('dialog [name="preset"]');
+    const compact = preset.locator('option[value="uastc-zstd"]');
+    const close = () => page.locator('dialog [data-action="dismiss"]').click();
+    const small = () => page.locator('#picker [data-path="maps/other.webp"] button').click();
+
+    await small();
+    await ready(page);
+    await preset.selectOption("uastc");
+    await close();
+    await page.evaluate(inspection => { window.inspectionResult = inspection; }, {...stripInspection, compactAvailable: true});
+    await open(page);
+    await ready(page);
+    assert.equal(await preset.inputValue(), "uastc");
+    assert.equal(await compact.textContent(), locale === "en" ? "Compact KTX2 (UASTC + Zstandard)" : "Компактный KTX2 (UASTC + Zstandard)");
+    await preset.selectOption("uastc-zstd");
+    await page.locator('dialog [name="mipmaps"]').uncheck();
+    await page.evaluate(() => dialog.render());
+    assert.equal(await preset.inputValue(), "uastc-zstd");
+    assert.equal(await compact.count(), 1);
+    assert.ok(await preset.locator('[value="etc1s"]').isDisabled());
+    assert.deepEqual(await page.evaluate(() => writes), [
+      {preset: "uastc", mipmaps: true, useField: true},
+      {preset: "uastc", mipmaps: false, useField: true}
+    ]);
+
+    if (restoreDefaults) {
+      await page.locator('dialog [name="restore"]').click();
+      assert.equal(await preset.inputValue(), "uastc");
+      assert.ok(await preset.locator('[value="etc1s"]').isDisabled());
+      await preset.selectOption("uastc-zstd");
+      await preset.selectOption("uastc");
+    }
+    await convert(page);
+    await page.waitForFunction(() => window.workerReply);
+    assert.deepEqual(await page.evaluate(() => workerOptions), {preset: submitted, mipmaps: restoreDefaults});
+    await close();
+    await open(page);
+    await ready(page);
+    assert.equal(await preset.inputValue(), "uastc");
+    await close();
+    await page.evaluate(() => { window.inspectionResult = {path: "single-pass", compactAvailable: true}; });
+    await small();
+    await ready(page);
+    assert.equal(await preset.inputValue(), restoreDefaults ? "etc1s" : "uastc");
+    assert.equal(await compact.count(), 0);
+    assert.equal(await page.evaluate(() => writes.length), restoreDefaults ? 3 : 2);
   });
 }
 

@@ -149,7 +149,7 @@ test("inspection routes by the initialized profile before decoding any pixels", 
     const {inspection} = await inspect(worker, width, height);
     assert.deepEqual(inspection, {
       jobId: 1, width, height, buildId: "basis-v2_50-wasm32-48d4e39c", stripBounds, singlePassPixelLimit: 12582912,
-      path, reason
+      path, reason, compactAvailable: path === "uastc-strips"
     });
     if (path === "unsupported") {
       const {error} = await encode(worker, inspection, {preset: "uastc"});
@@ -182,7 +182,7 @@ test("an alternate initialized profile uses its own single-pass ceiling and no s
 
 test("the worker refuses stale identity, incompatible options and replaced input before decode", async () => {
   for (const options of [{jobId: 2}, {buildId: "other"}, {path: "uastc-strips"},
-    {preset: "other"}, {mipmaps: 1}, {source: frame(64, 32)}]) {
+    {preset: "other"}, {preset: "uastc-zstd", compactAvailable: true}, {mipmaps: 1}, {source: frame(64, 32)}]) {
     const worker = workerFixture();
     const {inspection} = await inspect(worker, 64, 32);
     const {error} = await encode(worker, inspection, options);

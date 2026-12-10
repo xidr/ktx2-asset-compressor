@@ -98,7 +98,8 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   #create;
   #controller;
   #job;
-  #strips = false;
+  #stripPreset;
+  #compactAvailable = false;
   #presetReason = "";
   #hints;
   #stage = "idle";
@@ -131,6 +132,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
 
   #bindOptions() {
     const form = this.element.querySelector("form");
+    this.#configureStripOptions(form);
     this.#bindHints(form);
     const {preset, mipmaps, useField, restore} = form.elements;
     const change = changes => {
@@ -140,15 +142,36 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       this.#display();
     };
     preset.addEventListener("change", () => {
-      if (!this.#strips) change({preset: preset.value});
+      if (preset.disabled) return;
+      if (this.#stripPreset) {
+        this.#stripPreset = this.#compactAvailable && preset.value === "uastc-zstd" ? "uastc-zstd" : "uastc";
+        this.#display();
+      } else change({preset: preset.value});
     });
     mipmaps.addEventListener("change", () => change({mipmaps: mipmaps.checked}));
     useField.addEventListener("change", () => {
       if (this.#context.binding) change({useField: useField.checked});
     });
-    restore.addEventListener("click", () => change(DEFAULT_OPTIONS));
+    restore.addEventListener("click", () => {
+      if (restore.disabled) return;
+      if (this.#stripPreset) this.#stripPreset = "uastc";
+      change(DEFAULT_OPTIONS);
+    });
     if (this.#stage === "idle" && this.#create) void this.#inspect();
     else this.#display();
+  }
+
+  #configureStripOptions(form) {
+    if (!this.#stripPreset) return;
+    const preset = form.elements.preset;
+    preset.querySelector('[value="etc1s"]').disabled = true;
+    if (this.#compactAvailable && !preset.querySelector('[value="uastc-zstd"]')) {
+      const option = form.ownerDocument.createElement("option");
+      option.value = "uastc-zstd";
+      option.textContent = label("compact");
+      preset.append(option);
+    }
+    form.querySelector('[data-label="presetHint"]').textContent = label(this.#compactAvailable ? "compactHint" : "rawStripHint");
   }
 
   #bindHints(form) {
@@ -169,7 +192,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   }
 
   get #effectivePreset() {
-    return this.#strips ? "uastc" : this.#options.preset;
+    return this.#stripPreset ?? this.#options.preset;
   }
 
   #display() {
@@ -182,7 +205,6 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       option.value = "";
       preset.replaceChildren(option);
     } else {
-      preset.querySelector('[value="etc1s"]').disabled = this.#strips;
       preset.value = this.#effectivePreset;
     }
     mipmaps.checked = this.#options.mipmaps;
@@ -201,7 +223,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
 
   #enter(stage) {
     this.#stage = stage;
-    if (stage === "encoding" && this.#strips) {
+    if (stage === "encoding" && this.#stripPreset) {
       this.#progress(stage, 0, 1); // Decode precedes the first assembled band.
       return;
     }
@@ -238,8 +260,12 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       const {path, reason, width, height, singlePassPixelLimit, stripBounds} = job.inspection;
       if (path === "single-pass" || path === "uastc-strips") {
         this.#job = job;
-        this.#strips = path === "uastc-strips";
-        this.#presetReason = this.#strips ? label("stripWarning") : "";
+        if (path === "uastc-strips") {
+          this.#stripPreset = "uastc";
+          this.#compactAvailable = job.inspection.compactAvailable === true;
+          this.#configureStripOptions(this.element.querySelector("form"));
+          this.#presetReason = label("stripWarning");
+        }
         const limit = rendererTextureLimit();
         if (limit !== undefined && (width > limit || height > limit)) {
           this.#message = format("rendererLimitWarning", {width, height, limit});
@@ -279,7 +305,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     let savedPath;
     this.#enter("encoding");
     try {
-      const onProgress = this.#strips ? (loaded, total) => this.#progress("encoding", loaded, total) : undefined;
+      const onProgress = this.#stripPreset ? (loaded, total) => this.#progress("encoding", loaded, total) : undefined;
       let bytes = await this.#job.encode(options, onProgress);
       this.#job = undefined;
       signal.throwIfAborted();

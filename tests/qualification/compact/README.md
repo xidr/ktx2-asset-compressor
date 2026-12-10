@@ -1,6 +1,6 @@
 # Qualify the compact UASTC worker
 
-The Linux runner clicks the module’s GM File Picker action in a fixture and uses the installed encoder’s inspection, progress and cancellation lifecycle. The compact test worker opens a level-3 Zstandard stream for each logical mip, consumes each 256-row band, then assembles the indexed KTX2 from compressed chunks. The production worker continues to assemble raw UASTC. [Paired runner](../compact.mjs) · [Worker implementation](encoder-strips.js) · [Architecture and release criteria](../../../knowledge%20base/architecture/large-map-supercompression.md)
+The Linux runner clicks the module’s GM File Picker action in a fixture and uses the installed encoder’s inspection, progress and cancellation lifecycle. The compact test worker opens a level-3 Zstandard stream for each logical mip, consumes each 256-row band, then assembles the indexed KTX2 from compressed chunks. The production worker offers both raw and compact UASTC. This harness compares raw output with the original pilot implementation. [Paired runner](../compact.mjs) · [Worker implementation](encoder-strips.js) · [Architecture and release criteria](../../../knowledge%20base/architecture/large-map-supercompression.md)
 
 ## Run on a host
 

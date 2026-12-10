@@ -1,4 +1,4 @@
-// Loaded by the classic worker for the raw UASTC 4x4 path.
+// Loaded by the classic worker for UASTC 4x4 strip encoding.
 const bandHeight = 256;
 const ktxHeaderSize = 80;
 const levelEntrySize = 24;
@@ -14,20 +14,22 @@ function stripLevels(width, height, mipmaps) {
   }
 }
 
-function allocateTexture(levels, firstBand, descriptor) {
+function allocateTexture(levels, headerBytes, descriptor, supercompression = 0) {
   const dfdOffset = ktxHeaderSize + levels.length * levelEntrySize;
-  let end = Math.ceil((dfdOffset + descriptor.length) / 16) * 16;
-  // KTX2 stores the smallest mip first. Each raw level is a multiple of 16 bytes.
+  const alignment = supercompression ? 1 : 16;
+  let end = Math.ceil((dfdOffset + descriptor.length) / alignment) * alignment;
+  // KTX2 stores the smallest mip first. Raw levels occupy whole 16-byte blocks.
   for (let i = levels.length - 1; i >= 0; i--) {
     levels[i].offset = end;
-    end += levels[i].length;
+    end += levels[i].compressedLength ?? levels[i].length;
   }
   const output = new Uint8Array(end);
-  output.set(new Uint8Array(firstBand, 0, ktxHeaderSize));
+  output.set(headerBytes);
   const header = new DataView(output.buffer);
   header.setUint32(20, levels[0].width, true);
   header.setUint32(24, levels[0].height, true);
   header.setUint32(40, levels.length, true);
+  header.setUint32(44, supercompression, true);
   header.setUint32(48, dfdOffset, true);
   // Omit the encoder's band-specific key/value data. Default 2D orientation is rd.
   header.setUint32(56, 0, true);
@@ -36,7 +38,7 @@ function allocateTexture(levels, firstBand, descriptor) {
   for (const [i, level] of levels.entries()) {
     const entry = ktxHeaderSize + i * levelEntrySize;
     header.setBigUint64(entry, BigInt(level.offset), true);
-    header.setBigUint64(entry + 8, BigInt(level.length), true);
+    header.setBigUint64(entry + 8, BigInt(level.compressedLength ?? level.length), true);
     header.setBigUint64(entry + 16, BigInt(level.length), true);
   }
   return output;
@@ -80,10 +82,50 @@ function encodeUastcStrips(basis, bitmap, mipmaps, onProgress) {
   const levels = stripLevels(bitmap.width, bitmap.height, mipmaps);
   let output;
   visitUastcBands(basis, bitmap, levels, onProgress, (level, y, band, descriptor, blocks) => {
-    if (!output) output = allocateTexture(levels, band, descriptor);
+    if (!output) output = allocateTexture(levels, new Uint8Array(band, 0, ktxHeaderSize), descriptor);
     // Any RGBA band makes the whole texture RGBA, even if the first band was opaque.
     if (descriptor[31] === 3) output.set(descriptor, ktxHeaderSize + levels.length * levelEntrySize);
     output.set(blocks, level.offset + (y / 4) * Math.ceil(level.width / 4) * 16);
   });
+  return output.buffer;
+}
+
+function encodeZstdStrips(basis, bitmap, mipmaps, onProgress, zstd) {
+  const levels = stripLevels(bitmap.width, bitmap.height, mipmaps);
+  let headerBytes, dfd, stream;
+  try {
+    visitUastcBands(basis, bitmap, levels, onProgress, (level, y, band, descriptor, blocks) => {
+      headerBytes ??= new Uint8Array(band, 0, ktxHeaderSize).slice();
+      if (!dfd || (dfd[31] !== 3 && descriptor[31] === 3)) dfd = descriptor.slice();
+      if (y === 0) {
+        level.chunks = [];
+        level.compressedLength = 0;
+        stream = new zstd.ZstdCompressStreamBinding();
+        if (!stream.begin(3)) throw new Error("Could not begin the Zstandard frame.");
+      }
+      const append = chunk => {
+        if (chunk.length) {
+          level.chunks.push(new Uint8Array(chunk)); // The binding reuses its output buffer.
+          level.compressedLength += chunk.length;
+        }
+      };
+      if (!stream.transform(blocks, append)) throw new Error("Could not compress the UASTC band.");
+      if (y + bandHeight >= level.height) {
+        if (!stream.end(append)) throw new Error("Could not finish the mip frame.");
+        stream.delete();
+        stream = undefined;
+      }
+    });
+  } finally { stream?.delete(); }
+
+  const output = allocateTexture(levels, headerBytes, dfd, 2); // KTX_SS_ZSTD
+  for (const level of levels) {
+    let offset = level.offset;
+    for (const chunk of level.chunks) {
+      output.set(chunk, offset);
+      offset += chunk.length;
+    }
+    level.chunks = undefined;
+  }
   return output.buffer;
 }

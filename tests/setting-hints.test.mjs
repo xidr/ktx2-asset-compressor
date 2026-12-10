@@ -127,7 +127,7 @@ for (const locale of ["en", "ru"]) {
       const ax = await page.context().newCDPSession(page);
       const bounds = {maxWidth: 7000, maxHeight: 6800, maxPixels: 15000000};
       const inspection = unavailable === "etc1s"
-        ? {path: "uastc-strips", reason: "within-strip-bounds", width: 6000, height: 2200}
+        ? {path: "uastc-strips", reason: "within-strip-bounds", width: 6000, height: 2200, compactAvailable: true}
         : {path: "unsupported", reason: "outside-strip-bounds", width: 7020, height: 3000};
       Object.assign(inspection, {stripBounds: bounds, singlePassPixelLimit: 12582912});
       await page.route("**/" + readPath, route => route.fulfill({body: Buffer.from([1])}));
@@ -150,7 +150,7 @@ for (const locale of ["en", "ru"]) {
       await page.locator(presetRow + " [data-reason]").waitFor();
       assert.equal(await page.locator(presetRow + " [data-reason]").textContent(), reason);
       const rejected = unavailable === "all";
-      const presetHint = rejected ? reason : strings.presetHint + " " + reason;
+      const presetHint = rejected ? reason : strings.compactHint + " " + reason;
       await accessible(ax, preset, strings.preset, presetHint);
       assert.equal(await page.locator(preset).isDisabled(), rejected);
       if (rejected) await accessible(ax, presetRow, strings.preset, reason);
