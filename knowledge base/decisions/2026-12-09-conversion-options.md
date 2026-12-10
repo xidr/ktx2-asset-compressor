@@ -1,7 +1,9 @@
 ---
 title: Conversion presets and preference scope
 date: 2026-12-09
-status: accepted
+status: replaced in part
+replaced_by: "2026-12-10-original-resolution-encoding.md"
+replaced_part: "Both presets are available when the active encoder can encode the file in one pass. Larger qualified files use UASTC for that conversion."
 tags: [architecture, encoder, preferences]
 ---
 

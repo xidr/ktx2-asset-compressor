@@ -1,7 +1,7 @@
 ---
 title: "Conversion component ownership"
 created: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-10
 status: accepted
 tags: [architecture, module]
 ---
@@ -21,7 +21,7 @@ These are the agreed responsibilities for the first workflow. The [ownership dec
 
 ## Accepted options and storage requirement
 
-- **Encoding.** Start with **Smaller file** (ETC1S) and mipmaps on. Offer **Higher detail** (UASTC) and allow mipmaps to be cleared with either preset. [Encoder and preference decision](../decisions/2026-12-09-conversion-options.md)
+- **Encoding.** Start with **Smaller file** (ETC1S) and mipmaps on. Offer both presets through the active single-pass limit. Above it the accepted size policy uses UASTC only within the qualified strip range. The GM controls mipmaps on both paths. [Preflight and worker ownership](diagrams/04-component-implementation/conversion-contracts.md#size-preflight-and-encoding) [Encoder and preference decision](../decisions/2026-12-09-conversion-options.md)
 - **Preferences.** Save edits per GM per world using Foundry’s user setting scope. The installed 14.371 client resolves user settings against the world store and current user ID in `client/helpers/client-settings.mjs`.
 - **Upload.** Use native upload to the previewed same-folder filename. Foundry checks for an occupied name before placement. The maintainer accepts the residual risk if concurrent requests target an identical generated name. [UUID sibling decision](../decisions/2026-12-09-uuid-sibling-native-upload.md)
 

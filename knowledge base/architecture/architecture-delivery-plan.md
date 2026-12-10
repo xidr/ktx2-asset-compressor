@@ -1,7 +1,7 @@
 ---
 title: Architecture delivery plan
 created: 2026-12-07
-updated: 2026-12-09
+updated: 2026-12-10
 status: active
 tags: [architecture, conversion]
 ---
@@ -66,6 +66,21 @@ Disposable fixtures are under `worlds/gurps-4e-x-test/assets/ktx2-writer-qualifi
 The task branch pins the single-threaded WASM32 encoder from Basis Universal `v2_50` at `9bebe16726b3a61c8c213eeee3b7cffb462ef34e`. Its ETC1S and UASTC presets accept up to 12,582,912 source pixels. The [bundled encoder record](../../vendor/basis-universal/README.md) lists the upstream source, file hashes and notices.
 
 The browser worker encoded a 64 × 32 WebP with opaque, semitransparent and transparent regions. All four combinations of preset and mipmap setting opened in the installed Foundry 14.371 KTX2 transcoder in an offline check. Each produced one level with mipmaps off and seven with mipmaps on. RGBA samples retained the expected orientation and alpha values, and all four outputs transcoded to BC7. The live results are recorded in the tile workflow. [Live module pilot](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
+
+## Original-resolution strip qualification
+
+**Open release gate, 2026-12-10.** Start implementation against the accepted size policy. At `6680b41` the production worker has a single-pass path only. For the shipped WASM32 build, start qualification with a candidate envelope of width and height each ≤ 11,200 and area ≤ 125,440,000 pixels, applied only above its single-pass limit. The candidate uses 256-row bands. Publish inclusive width, height and pixel bounds per build only after the integrated checks below pass for the advertised envelope. Narrow a failing bound to a verified range, or leave strip support disabled for that profile. A square result alone cannot qualify long, thin maps. [Decision](../decisions/2026-12-10-original-resolution-encoding.md) · [Worker and dialog contract](diagrams/04-component-implementation/conversion-contracts.md#size-preflight-and-encoding)
+
+**Observed evidence.** The Chromium prototype used the shipped encoder for a synthetic 11,200 × 11,200 WebP. Header inspection confirmed 14 levels. On 2026-12-10, Khronos KTX Tools v4.4.2 with warnings treated as errors rejected the retained browser output (`result.ktx2`, key/value metadata diagnostic 7010). The repacked 14-level file (`clean.ktx2`, SHA-256 `2d8e8c04fe24a28497ad10df553a3cb8211685f49895971e6027415151c15dfc`) and its Zstd variant both passed. The production worker must emit conforming bytes directly. Live full-size tile rendering is pending. The separate isolated 64-bit experiment demonstrated 16,777,216 single-pass pixels with both presets. The module at this revision distributes only WASM32. [Validator reference](https://github.khronos.org/KTX-Software/ktxtools/ktx_validate.html) · [Bundled encoder](../../vendor/basis-universal/README.md)
+
+| Acceptance case | Required evidence |
+|---|---|
+| Exact cutoff and one pixel above | On WASM32, 4,096 × 3,072 = 12,582,912. Offer both presets and encode each in one pass. 5,743 × 2,191 = 12,582,913. With strips qualified, warn before Convert, disable ETC1S and emit UASTC. Exercise below the limit too. Inspect actual output codec and worker path. Repeat policy checks with a different loaded profile. A 4,096-square input takes single-pass only when the loaded build’s qualified limit includes it. |
+| Rectangle and outer bounds | Test landscape and portrait transposes, odd widths/heights, a partial last band, maximum width, maximum height and the maximum-area map. Include a legal single-pass rectangle with an axis above the candidate strip bound. Just outside each applicable bound above the single-pass limit, both click and keyboard submission stay disabled with a localized reason and zero encodes/uploads. Attempt a conflicting direct worker request and verify rejection. |
+| Preferences and preflight | With ETC1S saved, open a strip-eligible file, change mipmaps, close, then open a small file. ETC1S is restored and only the deliberate mipmap edit persists. Repeat with UASTC saved and Restore defaults. Verify both locales, a late inspection reply, failed encoder initialization, and malformed, animated or disagreeing headers. Existing filename/writer guards still prevent preflight reads. |
+| One file, mipmaps, alpha and seams | Use an asymmetric fixture with opaque, semitransparent and transparent landmarks across strip edges and the final rows. Run with mipmaps on and off. Validate the worker’s unmodified bytes with `ktx validate --warnings-as-errors`, transcode each level, check orientation, dimensions and alpha against the source within codec tolerance, and inspect transitions at band boundaries. The 11,200-square file has 14 levels on, one off. Confirm one upload to the previewed UUID path and unchanged WebP hash. |
+| Cancellation and resource use | Close while inspecting, between strips and during final assembly before dispatch. Include a late completion. Count zero upload requests, zero field updates and worker termination. Record browser, build hash, dimensions, band height, peak memory and completion at the candidate maximum for both mipmap choices. Check the UI remains responsive and repeated jobs release their temporary resources. |
+| Full-size Foundry pilot | On the designated 14.371 world, convert the 11,200-square fixture through the native tile picker, select the confirmed path and save the tile normally. Reload and reopen in isolated GM and player sessions. Record deployed revision, browser/GPU and maximum texture size for each client. Verify the loaded texture’s native dimensions, edge landmarks, orientation, transparency, strip boundaries and zoomed-out appearance. Check for texture upload or transcode errors. A downscaled preview or a client unable to display the full texture cannot qualify that renderer. |
 
 ## Designated GM/player pilot
 

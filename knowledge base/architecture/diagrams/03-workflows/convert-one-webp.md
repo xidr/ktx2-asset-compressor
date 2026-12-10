@@ -1,7 +1,7 @@
 ---
 title: Convert one WebP to KTX2
 created: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-10
 status: accepted
 tags: [architecture, workflow, file-picker, ktx2]
 ---
@@ -9,6 +9,8 @@ tags: [architecture, workflow, file-picker, ktx2]
 # Convert one WebP to KTX2
 
 **Accepted workflow.** An existing tile references `maps/inn.webp` in writable User Data. The GM wants to preview and create a fresh `maps/inn-<uuid>.ktx2` and use it on that tile. The dialog owns the conversion and the picker owns the original field. [Level 2 owners](../02-subsystems/webp-conversion-owners.md) · [Feature requirements](../../../features/convert-a-webp-from-the-file-picker.md)
+
+The sequence below describes the shipped read-on-Convert path at `6680b41`. The accepted extension moves the compressed source read and size inspection to dialog open. Encoding still starts on Convert. [Original-resolution preflight and worker contract](../04-component-implementation/conversion-contracts.md#size-preflight-and-encoding)
 
 Each dialog generates its UUID when preparing the preview. In this sequence, UUID represents the full value shown to the GM. [Native upload integration](../../architecture-delivery-plan.md#native-upload-integration)
 

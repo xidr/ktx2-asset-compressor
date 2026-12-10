@@ -1,7 +1,7 @@
 ---
 title: Convert a WebP from the File Picker
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-10
 tags: [feature, file-picker, ktx2]
 status: done
 source: Maintainer discussion and live Foundry checks, December 2026
@@ -28,6 +28,10 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 | Convert from a picker with no identifiable target | Disable the field option with a reason and preserve its remembered value. The GM can still create the sibling. |
 | Close the originating field during conversion | Finish the upload. If field use was requested, report the saved path, size and unavailable field. Leave other forms alone. |
 | Handle failure | Identify the failing stage and reason, including unsupported animation, unreadable input, encoding failure, denied upload or filename collision. Report a known rejection without retry. A missing, ambiguous or mismatched reply triggers zero retries, listing refreshes or field applications. If upload succeeded and field selection failed, report the saved path and the field error. |
+
+### Accepted extension for large maps
+
+At `6680b41` the shipped workflow below the cap supports both presets. The planned extension keeps both through equality and selects UASTC only for a file within the qualified strip range above that cap. The dialog explains its choice before Convert. [Size decision](../decisions/2026-12-10-original-resolution-encoding.md) · [Qualification and full-size pilot](../architecture/architecture-delivery-plan.md#original-resolution-strip-qualification)
 
 ## Shipping condition
 
