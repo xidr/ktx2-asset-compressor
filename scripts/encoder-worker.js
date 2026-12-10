@@ -244,7 +244,9 @@ self.addEventListener("message", async ({data}) => {
       let bytes;
       if (path === "uastc-strips") {
         importScripts("encoder-strips.js");
-        bytes = encodeUastcStrips(basis, image, mipmaps);
+        bytes = encodeUastcStrips(basis, image, mipmaps, (completed, total) => {
+          self.postMessage({type: "encode-progress", jobId, completed, total});
+        });
       } else {
         bytes = encodePixels(basis, image, preset, mipmaps);
       }

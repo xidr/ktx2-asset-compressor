@@ -47,9 +47,10 @@ export async function prepareStripMap(mipmaps) {
     }
   } finally { source.close(); }
   const job = await window.inspectWebP(await blob.arrayBuffer());
-  const bytes = await job.encode({preset: "uastc", mipmaps});
+  const progress = [];
+  const bytes = await job.encode({preset: "uastc", mipmaps}, (completed, total) => progress.push([completed, total]));
   const url = URL.createObjectURL(new Blob([bytes]));
-  return {inspection: job.inspection, url, reference};
+  return {inspection: job.inspection, url, reference, progress};
 }
 
 export function checkStripTexture(basis, bytes, reference) {

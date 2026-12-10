@@ -42,8 +42,11 @@ function allocateTexture(levels, firstBand, descriptor) {
   return output;
 }
 
-function encodeUastcStrips(basis, bitmap, mipmaps) {
+function encodeUastcStrips(basis, bitmap, mipmaps, onProgress) {
   const levels = stripLevels(bitmap.width, bitmap.height, mipmaps);
+  const total = levels.reduce((sum, level) => sum + level.length, 0);
+  let completed = 0;
+  onProgress(completed, total);
   let output;
   for (const level of levels) {
     const {width, height} = level;
@@ -72,6 +75,8 @@ function encodeUastcStrips(basis, bitmap, mipmaps) {
       // makes the whole texture RGBA, even if the first band was opaque.
       if (descriptor[31] === 3) output.set(descriptor, ktxHeaderSize + levels.length * levelEntrySize);
       output.set(new Uint8Array(band, offset, length), level.offset + (y / 4) * Math.ceil(width / 4) * 16);
+      completed += length;
+      onProgress(completed, total);
     }
   }
   return output.buffer;

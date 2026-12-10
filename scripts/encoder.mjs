@@ -23,7 +23,12 @@ export async function inspectWebP(source, signal) {
     close(Object.assign(new Error(event.message || "Encoder worker failed."), {stage: "encode"}));
   };
   worker.onmessage = ({data}) => {
-    if (!pending || data.jobId !== jobId || data.type !== pending.type) return;
+    if (!pending || data.jobId !== jobId) return;
+    if (pending.type === "encode" && data.type === "encode-progress") {
+      pending.onProgress?.(data.completed, data.total);
+      return;
+    }
+    if (data.type !== pending.type) return;
     if (data.error) {
       close(Object.assign(new Error(data.error.message), {stage: data.error.stage}));
     } else {
@@ -32,15 +37,15 @@ export async function inspectWebP(source, signal) {
     }
   };
 
-  function request(type, payload, transfer = []) {
+  function request(type, payload, {transfer = [], onProgress} = {}) {
     return new Promise((resolve, reject) => {
-      pending = {type, resolve, reject};
+      pending = {type, resolve, reject, onProgress};
       worker.postMessage({type, jobId, ...payload}, transfer);
     });
   }
 
   try {
-    const {inspection} = await request("inspect", {source}, [source]);
+    const {inspection} = await request("inspect", {source}, {transfer: [source]});
     if (closed) throw closeReason;
     // Keep the worker's snapshot independent of the controls displaying it.
     Object.freeze(inspection);
@@ -48,13 +53,14 @@ export async function inspectWebP(source, signal) {
     return {
       inspection,
       close: () => close(),
-      async encode(options) {
+      async encode(options, onProgress) {
         if (closed) throw closeReason;
         if (submitted) throw new Error("Encoder job is already running.");
         submitted = true;
         try {
           const {preset, mipmaps} = options;
-          const {bytes} = await request("encode", {buildId: inspection.buildId, path: inspection.path, preset, mipmaps});
+          const {buildId, path} = inspection;
+          const {bytes} = await request("encode", {buildId, path, preset, mipmaps}, {onProgress});
           if (closed) throw closeReason;
           return bytes;
         } finally {

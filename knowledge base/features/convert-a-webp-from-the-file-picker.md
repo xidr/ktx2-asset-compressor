@@ -33,6 +33,8 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 
 Through 12,582,912 pixels the worker offers both presets in one pass, even when an axis exceeds 12,800 pixels. Above that cutoff, the dialog selects **Higher detail (UASTC)** for this file when each axis is at most 12,800 pixels and the image contains at most 163,840,000 pixels. The worker creates one original-resolution KTX2 using the selected mipmap setting. If the worker rejects the size, the locked preset field reads **No preset available for this size** in the GM’s language. The dialog explains the limits and disables **Convert**. Both the forced UASTC selection and the size rejection preserve the saved preset. [Size policy](../decisions/2026-12-10-expanded-strip-bounds.md)
 
+During strip encoding, the dialog displays a whole percentage and fills the bar as each strip completes. The worker counts the compressed blocks copied into the KTX2 across all requested mip levels. The percentage reaches 100% after the final strip, then the dialog shows upload status. Single-pass encoding keeps the animated bar because the encoder exposes no intermediate counts.
+
 Before **Convert**, the dialog warns if either dimension exceeds the active GM renderer’s texture limit. The GM can still convert the image. An unavailable limit leaves conversion available. In the 14.371 pilot, the GM saved a strictly validated 11,200-square KTX2. The GM and player devices each reported an 8,192-pixel limit and rejected the full-size texture on reload. [Full-size GM and player results](../architecture/architecture-delivery-plan.md#batch-5-live-full-size-tile-2026-12-10)
 
 ## Shipping condition
@@ -40,6 +42,8 @@ Before **Convert**, the dialog warns if either dimension exceeds the active GM r
 Integrate the previewed UUID path with native FilePicker upload under ordinary GM permissions. Two GMs can save independent outputs for the same WebP. The maintainer accepts the residual risk that requests racing for an identical generated name can replace one another’s bytes. The live pilot follows passing integrated checks. [Accepted decision](../decisions/2026-12-09-uuid-sibling-native-upload.md) · [Delivery dependencies](../architecture/architecture-delivery-plan.md#native-upload-integration)
 
 ## Implementation and evidence
+
+In a Chromium File Picker test with a 12,800 × 12,800 WebP and the shipped encoder, the Russian dialog advanced from 0% to 100% with mipmaps enabled (14 levels) and disabled (one level). The saved KTX2 in each run matched the SHA-256 digest from the corresponding size qualification.
 
 The module connects the GM picker row, remembered options and bundled browser worker to Foundry’s native FilePicker upload. Two authenticated GMs saved independent ETC1S and UASTC outputs through the installed 14.371 upload route in an isolated integration test. The tests compare the reported path and byte count with the stored file, check the original field and preserve the source and plain sibling. [Native upload results](../architecture/architecture-delivery-plan.md#native-upload-integration) · [Encoder qualification](../architecture/architecture-delivery-plan.md#bundled-encoder-qualification)
 

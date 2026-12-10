@@ -26,6 +26,7 @@
       "aboveSinglePassLimit": "This image ({width} × {height}) exceeds the encoder limit of {singlePassPixelLimit} pixels.",
       "outsideStripBounds": "This image ({width} × {height}) exceeds the strip encoding limits. The maximum width is {maxWidth}, the maximum height is {maxHeight}, and the total must be at most {maxPixels} pixels.",
       "encoding": "Encoding KTX2",
+      "encodingProgress": "Encoding KTX2 — {percent}%",
       "uploading": "Uploading KTX2",
       "finishing": "Finishing upload",
       "cancelled": "Conversion canceled before upload.",

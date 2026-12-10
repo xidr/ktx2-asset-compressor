@@ -145,12 +145,16 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     const progress = form.querySelector("progress");
     progress.hidden = !["reading", "checking", "encoding", "uploading"].includes(this.#stage);
     progress.setAttribute("aria-label", this.#message);
-    if (this.#fraction === undefined) progress.removeAttribute("value");
+    if (progress.hidden || this.#fraction === undefined) progress.removeAttribute("value");
     else progress.value = this.#fraction;
   }
 
   #enter(stage) {
     this.#stage = stage;
+    if (stage === "encoding" && this.#strips) {
+      this.#progress(stage, 0, 1); // Decode precedes the first assembled band.
+      return;
+    }
     this.#message = label(stage);
     this.#fraction = undefined;
     this.#display();
@@ -159,6 +163,9 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   #progress(stage, loaded, total) {
     if (this.#stage !== stage || !(total > 0)) return;
     this.#fraction = Math.min(1, Math.max(0, loaded / total));
+    if (stage === "encoding") {
+      this.#message = format("encodingProgress", {percent: Math.floor(100 * loaded / total)});
+    }
     this.#display();
   }
 
@@ -220,7 +227,8 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     const {signal} = this.#controller;
     this.#enter("encoding");
     try {
-      const bytes = await this.#job.encode(options);
+      const onProgress = this.#strips ? (loaded, total) => this.#progress("encoding", loaded, total) : undefined;
+      const bytes = await this.#job.encode(options, onProgress);
       signal.throwIfAborted();
       // This synchronous transition and the call that follows are the upload dispatch boundary.
       this.#enter("uploading");

@@ -320,7 +320,7 @@ test("failed initialization and mismatched decoded dimensions close the job", as
   assert.deepEqual(worker.calls, {init: 1, decode: 1, bitmapClose: 1, close: 1});
 });
 
-test("closing during inspection, between phases or during encoding ignores late replies", async t => {
+test("the job bridge scopes progress and terminal replies to the pending request through close or completion", async t => {
   let worker;
   const original = globalThis.Worker;
   t.after(() => {
@@ -335,13 +335,15 @@ test("closing during inspection, between phases or during encoding ignores late 
     terminate() { this.terminated++; }
     reply(data) { this.onmessage({data}); }
   };
-  for (const phase of ["inspect", "ready", "encode"]) {
+  for (const phase of ["inspect", "ready", "encode", "finish", "no observer"]) {
     const controller = new AbortController();
     const source = frame(64, 32);
     const inspecting = inspectWebP(source, controller.signal);
     assert.equal(source.byteLength, 0);
     const {jobId} = worker.messages[0];
-    const inspected = {jobId, type: "inspect", inspection: {jobId, buildId: "fixture", path: "single-pass"}};
+    const inspected = {jobId, type: "inspect", inspection: {jobId, buildId: "fixture", path: "uastc-strips"}};
+    const progress = {type: "encode-progress", jobId, completed: 16, total: 32};
+    worker.reply(progress);
     if (phase === "inspect") {
       controller.abort();
       worker.reply(inspected);
@@ -349,21 +351,32 @@ test("closing during inspection, between phases or during encoding ignores late 
     } else {
       worker.reply(inspected);
       const job = await inspecting;
+      worker.reply(progress);
       if (phase === "ready") {
         job.close();
       } else {
-        const encoding = job.encode({preset: "uastc", mipmaps: true});
+        const updates = [];
+        const onProgress = phase === "no observer" ? undefined : (...counts) => updates.push(counts);
+        const encoding = job.encode({preset: "uastc", mipmaps: true}, onProgress);
         await assert.rejects(job.encode({preset: "etc1s", mipmaps: false}), /already running/);
         worker.reply(inspected);
         worker.reply({type: "encode", jobId: jobId + 1, bytes: new ArrayBuffer(4)});
-        controller.abort();
-        worker.reply({type: "encode", jobId, bytes: new ArrayBuffer(4)});
-        await assert.rejects(encoding, {name: "AbortError"});
+        worker.reply({...progress, jobId: jobId + 1});
+        worker.reply(progress);
+        const expected = onProgress ? [[16, 32]] : [];
+        assert.deepEqual(updates, expected);
+        if (phase === "encode") controller.abort();
+        const bytes = new ArrayBuffer(4);
+        worker.reply({type: "encode", jobId, bytes});
+        worker.reply({...progress, completed: 32});
+        if (phase === "encode") await assert.rejects(encoding, {name: "AbortError"});
+        else assert.equal(await encoding, bytes);
+        assert.deepEqual(updates, expected);
       }
       await assert.rejects(job.encode({preset: "etc1s", mipmaps: false}), {name: "AbortError"});
       job.close();
     }
-    assert.equal(worker.messages.length, phase === "encode" ? 2 : 1);
+    assert.equal(worker.messages.length, ["inspect", "ready"].includes(phase) ? 1 : 2);
     assert.equal(worker.terminated, 1);
   }
 });

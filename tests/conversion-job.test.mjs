@@ -377,6 +377,8 @@ for (const locale of ["en", "ru"]) {
     await page.locator("dialog form").evaluate(form => form.requestSubmit());
     await page.waitForFunction(() => window.workerReply);
     const [inspect, encode] = await page.evaluate(() => workerRequests.slice(-2));
+    assert.equal(await status(page).textContent(), locale === "en" ? "Encoding KTX2 — 0%" : "Кодирование KTX2 — 0%");
+    assert.equal(await page.locator("progress").getAttribute("value"), "0");
     assert.deepEqual(inspect, {type: "inspect", jobId: encode.jobId, path: undefined, hasSource: true});
     assert.deepEqual(encode, {type: "encode", jobId: inspect.jobId, path: "uastc-strips", hasSource: false});
     assert.deepEqual(await page.evaluate(() => workerOptions), {preset: "uastc", mipmaps: false});

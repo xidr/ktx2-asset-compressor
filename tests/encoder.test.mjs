@@ -127,7 +127,7 @@ for (const mipmaps of [false, true]) {
   const mode = mipmaps ? "on" : "off";
   test(`shipped strips encode 5743 × 2191 with mipmaps ${mode}`, {timeout: 180000}, async t => {
     const {page, files} = await fixture(t);
-    const {inspection, reference, url} = await page.evaluate(prepareStripMap, mipmaps);
+    const {inspection, reference, url, progress} = await page.evaluate(prepareStripMap, mipmaps);
     assert.deepEqual([inspection.width, inspection.height, inspection.path, inspection.buildId],
       [5743, 2191, "uastc-strips", "basis-v2_50-wasm32-48d4e39c"]);
     assert.equal(files.filter(path => path === bundle + "basis_encoder.wasm").length, 1);
@@ -140,6 +140,17 @@ for (const mipmaps of [false, true]) {
     }, url)]);
     const path = await download.path();
     const bytes = await readFile(path);
+    const completed = [0];
+    let total = 0;
+    for (const [level, {width, height}] of reference.entries()) {
+      total += Number(bytes.readBigUInt64LE(80 + 24 * level + 8)); // KTX2 level index byteLength.
+      for (let y = 0; y < height; y += 256) {
+        const blockRows = Math.ceil(Math.min(256, height - y) / 4);
+        completed.push(completed.at(-1) + 16 * Math.ceil(width / 4) * blockRows);
+      }
+    }
+    assert.equal(completed.at(-1), total);
+    assert.deepEqual(progress, completed.map(count => [count, total]));
     const worst = checkStripTexture(basis, bytes, reference);
     t.diagnostic(`${bytes.length} bytes, ${reference.length} levels, worst sampled channel error ${worst.toFixed(1)}/255`);
     if (process.env.KTX2_EVIDENCE_DIR) {

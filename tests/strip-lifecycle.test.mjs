@@ -168,8 +168,27 @@ for (const locale of ["en", "ru"]) {
         game.i18n.localize("ktx2-asset-compressor.dialog.stripWarning"),
         game.i18n.format("ktx2-asset-compressor.dialog.rendererLimitWarning", {width: 12800, height: 1125, limit: 4096})
       ].join(" ")));
+    await page.evaluate(() => {
+      const status = document.querySelector('dialog [role="status"]');
+      const bar = document.querySelector("dialog progress");
+      window.stages = [];
+      new MutationObserver(() => stages.push({text: status.textContent, value: bar.position}))
+        .observe(status, {childList: true});
+    });
     await page.locator(convert).click();
     await page.waitForFunction(() => fieldChanges.length === 1);
+    const stages = await page.evaluate(() => stages);
+    const encoding = locale === "en" ? "Encoding KTX2" : "Кодирование KTX2";
+    const updates = stages.filter(s => s.text.startsWith(encoding));
+    assert.equal(updates[0].value, 0);
+    assert.ok(updates.some(s => s.value > 0 && s.value < 0.99));
+    assert.ok(updates.some(s => s.value > 0.995 && s.value < 1));
+    assert.equal(updates.at(-1).value, 1);
+    for (const {text, value} of updates) {
+      assert.equal(text, encoding + " — " + Math.floor(100 * value) + "%");
+    }
+    const uploading = locale === "en" ? "Uploading KTX2" : "Загрузка KTX2";
+    assert.deepEqual(stages.find(s => s.text === uploading), {text: uploading, value: -1});
     assert.deepEqual(await snapshot(page), {requests: ["inspect", "encode"], stops: 1, uploads: [preview],
       fieldChanges: [preview], files: [sourcePath, preview], field: preview, persisted: sourcePath});
     const result = await page.evaluate(async ({preview, sourcePath}) => {
@@ -210,7 +229,9 @@ for (const [width, height, locale, limits] of [
     const {inspection, error, hasBytes} = await page.evaluate(async bytes => {
       const worker = new NativeWorker("/scripts/encoder-worker.js");
       const send = data => new Promise((resolve, reject) => {
-        worker.onmessage = ({data}) => resolve(data);
+        worker.onmessage = event => {
+          if (event.data.type === data.type && event.data.jobId === data.jobId) resolve(event.data);
+        };
         worker.onerror = event => reject(Error(event.message));
         worker.postMessage(data);
       });
