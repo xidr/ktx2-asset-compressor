@@ -1,0 +1,302 @@
+// Explicit Linux host qualification. No module entry point imports this runner or its worker.
+import assert from "node:assert/strict";
+import {execFile} from "node:child_process";
+import {createHash} from "node:crypto";
+import {createReadStream} from "node:fs";
+import {mkdir, mkdtemp, readFile, rm, stat, writeFile} from "node:fs/promises";
+import {createServer} from "node:http";
+import {cpus, release, totalmem} from "node:os";
+import {join, resolve} from "node:path";
+import {pipeline} from "node:stream/promises";
+import {setTimeout as delay} from "node:timers/promises";
+import {fileURLToPath} from "node:url";
+import {promisify} from "node:util";
+import {chromium} from "playwright";
+import {sampleWebP} from "./reference.mjs";
+import {makeFixture, runPicker, saveResult, sourceViews} from "./compact/browser.mjs";
+import {renderLevels} from "./compact/render.mjs";
+
+const run = promisify(execFile);
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const local = file => join(root, "tests/qualification", file);
+const hash = data => createHash("sha256").update(data).digest("hex");
+async function fileHash(path) {
+  const sha = createHash("sha256");
+  for await (const chunk of createReadStream(path)) sha.update(chunk);
+  return sha.digest("hex");
+}
+const cases = {
+  grid: [5743, 2191, true], alpha: [2191, 5743, true],
+  "crop-off": [5743, 2191, false], "crop-on": [5743, 2191, true],
+  "art-off": [12800, 12800, false], "art-on": [12800, 12800, true],
+  "control-off": [12800, 12800, false], "control-on": [12800, 12800, true]
+};
+const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(cases).filter(name => !name.startsWith("crop") || process.env.KTX2_CROP_WEBP);
+assert.ok(names.every(name => Object.hasOwn(cases, name)), "Use case names " + Object.keys(cases).join(", "));
+const repeats = Number(process.env.KTX2_REPEATS ?? 2);
+assert.ok(Number.isInteger(repeats) && repeats > 0);
+const ktx = process.env.KTX_CLI || "ktx";
+const foundry = join(process.env.FOUNDRY_INSTALL, "public/scripts");
+const tarball = process.env.ZSTD_TARBALL;
+assert.equal(await fileHash(tarball), "846ead4c1736901a755a6f956820db2687dc84036aae9f9cb5355929e415f540");
+const {stdout: binding} = await run("tar", ["-xOzf", tarball, "package/lib/zstd-codec-binding-wasm.js"], {encoding: "buffer", maxBuffer: 8 << 20});
+assert.equal(hash(binding), "762753d10201fa54cd468924bf761583dc661d0ea11c59f722a051ac52653da9");
+const dir = resolve(process.env.KTX2_EVIDENCE_DIR);
+await mkdir(dir, {recursive: true});
+const evidence = await mkdtemp(join(dir, "compact-"));
+console.log("Evidence", evidence);
+const record = (name, data) => writeFile(join(evidence, name + ".json"), JSON.stringify(data, null, 2));
+let input, origin, checkpoint, activeStep, writeRequests = 0;
+const output = join(evidence, "worker-result.ktx2");
+const assets = new Map([
+  ...["encoder.mjs", "encoder-worker.js", "encoder-strips.js", "file-picker.mjs", "wait-for-reply.mjs"]
+    .map(name => ["/scripts/" + name, join(root, "scripts", name)]),
+  ...["basis_encoder.wasm", "basis_encoder.js"].map(name => [
+    "/vendor/basis-universal/" + name, join(root, "vendor/basis-universal", name)]),
+  ["/compact/encoder.mjs", join(root, "scripts/encoder.mjs")],
+  ...["encoder-worker.js", "encoder-strips.js", "transcode-worker.js", "views.mjs"].map(name => [
+    "/compact/" + name, local("compact/" + name)]),
+  ["/foundry/libktx.js", join(foundry, "ktx2/libktx.js")],
+  ["/foundry/libktx.wasm", join(foundry, "ktx2/libktx.wasm")],
+  ["/foundry/ktx2-transcoder.js", join(foundry, "workers/ktx2-transcoder.js")]
+]);
+const server = createServer(async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", "no-store");
+    if (req.method !== "GET") { writeRequests++; res.writeHead(405).end(); return; }
+    if (req.url === "/") { res.writeHead(200, {"Content-Type": "text/html"}).end("<title>Compact qualification</title>"); return; }
+    if (req.url === "/compact/zstd-codec-binding-wasm.js") { res.writeHead(200, {"Content-Type": "text/javascript"}).end(binding); return; }
+    if (checkpoint && req.url === "/compact/encoder-worker.js") {
+      // Only cancellation trials block a worker, using a synchronous request at the exact boundary.
+      const probe = `self.qualificationPause = phase => {
+        if (phase !== ${JSON.stringify(checkpoint.phase)}) return;
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", "/checkpoint", false);
+        xhr.send();
+      };`;
+      res.writeHead(200, {"Content-Type": "text/javascript"}).end(probe + await readFile(assets.get(req.url), "utf8"));
+      return;
+    }
+    if (checkpoint && req.url === "/checkpoint") { checkpoint.arrive(res); return; }
+    const path = req.url === "/source.webp" ? input : req.url === "/result.ktx2" ? output : assets.get(req.url);
+    if (!path) { res.writeHead(404).end(); return; }
+    const type = req.url.endsWith(".webp") ? "image/webp" : req.url.endsWith(".wasm") ? "application/wasm"
+      : req.url.endsWith(".ktx2") ? "image/ktx2" : "text/javascript";
+    res.writeHead(200, {"Content-Type": type, "Content-Length": (await stat(path)).size});
+    await pipeline(createReadStream(path), res);
+  } catch (error) { res.destroy(error); }
+});
+
+// Sum the Linux browser process and all descendants, including worker renderers and GPU processes.
+async function treeRSS(pid) {
+  const {stdout} = await run("ps", ["-e", "-o", "pid=,ppid=,rss="]);
+  const children = new Map(), sizes = new Map();
+  for (const line of stdout.trim().split("\n")) {
+    const [id, parent, rss] = line.trim().split(/\s+/).map(Number);
+    sizes.set(id, rss);
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(id);
+  }
+  assert.ok(sizes.get(pid) > 0, "Chromium PID must be visible to Linux ps.");
+  const queue = [pid];
+  let total = 0;
+  for (const id of queue) { total += sizes.get(id); queue.push(...children.get(id) || []); }
+  return total;
+}
+
+async function inBrowser(action, after) {
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH});
+  try {
+    const page = await browser.newPage({acceptDownloads: true});
+    await page.goto(origin);
+    const session = await browser.newBrowserCDPSession();
+    const {processInfo} = await session.send("SystemInfo.getProcessInfo");
+    const {gpu} = await session.send("SystemInfo.getInfo");
+    const pid = processInfo.find(p => p.type === "browser").id;
+    const beforeKiB = await treeRSS(pid);
+    let sampling = true, peakKiB = beforeKiB, samples = 0, failure;
+    const sampler = (async () => {
+      while (sampling) {
+        peakKiB = Math.max(peakKiB, await treeRSS(pid));
+        samples++;
+        await delay(250);
+      }
+    })().catch(error => { failure = error; });
+    let result;
+    try {
+      result = await action(page);
+      peakKiB = Math.max(peakKiB, await treeRSS(pid));
+    } catch (error) {
+      error.browserMeasurement = {beforeKiB, peakKiB, samples, intervalMs: 250, chromium: browser.version()};
+      throw error;
+    } finally { sampling = false; await sampler; }
+    if (failure) throw failure;
+    if (after) await after(page);
+    // Keep the measuring page open while checking worker cleanup, then release the renderer.
+    // Chromium reports target destruction asynchronously after Worker.terminate().
+    const cleanupStarted = performance.now();
+    const cleanupDeadline = cleanupStarted + 10_000;
+    while (page.workers().length && performance.now() < cleanupDeadline) await delay(100);
+    const cleanupMs = performance.now() - cleanupStarted;
+    const workersAfter = page.workers().length;
+    assert.equal(workersAfter, 0);
+    const renderer = await page.context().newCDPSession(page);
+    await renderer.send("HeapProfiler.collectGarbage");
+    await delay(1000);
+    const settledKiB = await treeRSS(pid);
+    await page.close();
+    await delay(1000);
+    return {result, chromium: browser.version(), gpuDevices: gpu.devices, workersAfter, cleanupMs, rss: {
+      beforeKiB, peakKiB, settledKiB, pageClosedKiB: await treeRSS(pid), samples, intervalMs: 250
+    }};
+  } finally { await browser.close(); }
+}
+
+async function cancelTrial(page, phase, mipmaps) {
+  const options = {mode: "compact", mipmaps, cancel: phase};
+  if (phase === "band") return page.evaluate(runPicker, options);
+  const reached = new Promise(resolve => { checkpoint = {phase, arrive: resolve}; });
+  const task = page.evaluate(runPicker, options);
+  let response;
+  try {
+    response = await Promise.race([reached, task.then(() => { throw Error("Worker missed cancellation checkpoint."); })]);
+    await page.evaluate(() => window.cancelQualification());
+    return await task;
+  } finally { response?.end(); checkpoint = undefined; }
+}
+
+async function save(page) {
+  const download = page.waitForEvent("download");
+  await page.evaluate(saveResult);
+  const artifact = await download;
+  await artifact.saveAs(output);
+  await artifact.delete();
+  await page.evaluate(() => { URL.revokeObjectURL(window.resultUrl); delete window.resultUrl; });
+}
+async function prepare(name, width, height) {
+  if (name.startsWith("crop")) return process.env.KTX2_CROP_WEBP;
+  if (name.startsWith("art")) return process.env.KTX2_ART_WEBP;
+  if (name.startsWith("control")) return process.env.KTX2_CONTROL_WEBP;
+  const fixture = await inBrowser(page => page.evaluate(makeFixture, {width, height, kind: name}));
+  const path = join(evidence, name + ".webp");
+  await writeFile(path, Buffer.from(fixture.result));
+  return path;
+}
+async function saveViews(label, views) {
+  const files = {};
+  for (const [view, data] of Object.entries(views)) {
+    const file = label + "-" + view + ".png";
+    await writeFile(join(evidence, file), Buffer.from(data, "base64"));
+    files[view] = file;
+  }
+  return files;
+}
+async function measure(name, mode, mipmaps, reference, label) {
+  activeStep = label + " encode";
+  const encoder = await inBrowser(page => page.evaluate(runPicker, {mode, mipmaps}), save);
+  const size = (await stat(output)).size;
+  assert.equal(encoder.result.size, size);
+  assert.ok(encoder.result.ticks > 0);
+  await record(label + "-encode", encoder);
+  activeStep = label + " validate";
+  const {stdout} = await run(ktx, ["validate", "--warnings-as-errors", "--format", "mini-json", output]);
+  const validation = JSON.parse(stdout);
+  assert.ok(validation.valid);
+  assert.deepEqual(validation.messages, []);
+  const [width, height] = cases[name];
+  const checked = await run("python3", [local("compact/check-levels.py"), output, mode, width, height, reference.length]);
+  const blocks = JSON.parse(checked.stdout);
+  let controlLandmarks;
+  if (mode === "raw" && name.startsWith("control")) {
+    // Reuse the qualified source tolerances and independently encoded tiny mip comparisons.
+    const samples = join(evidence, name + "-reference.json");
+    const checkedTexture = await run(process.execPath, [local("verify-texture.mjs"), output, samples]);
+    controlLandmarks = JSON.parse(checkedTexture.stdout);
+  }
+  const sha256 = await fileHash(output);
+  await record(label + "-validate", {size, sha256, validation, blocks, controlLandmarks});
+  activeStep = label + " transcode and render";
+  const rendered = await inBrowser(page => page.evaluate(renderLevels, reference));
+  rendered.result.views = await saveViews(label, rendered.result.views);
+  const result = {size, sha256, encoder, validation, blocks, rendered, controlLandmarks};
+  await record(label, result);
+  await rm(output);
+  return result;
+}
+function compare(raw, compact) {
+  assert.equal(raw.blocks.dfd, compact.blocks.dfd);
+  assert.equal(raw.rendered.result.device.renderer, compact.rendered.result.device.renderer);
+  assert.deepEqual(raw.blocks.levels.map(l => l.sha256), compact.blocks.levels.map(l => l.sha256));
+  assert.deepEqual(raw.rendered.result.levels, compact.rendered.result.levels);
+}
+try {
+  const builds = {};
+  for (const [url, path] of assets) builds[url] = await fileHash(path);
+  const validator = (await run(ktx, ["--version"])).stdout.trim();
+  const {release: foundryRelease} = JSON.parse(await readFile(join(process.env.FOUNDRY_INSTALL, "package.json")));
+  const git = async (...args) => (await run("git", args, {cwd: root})).stdout.trim();
+  await record("host", {revision: await git("rev-parse", "HEAD"), branch: await git("branch", "--show-current"), foundryRelease,
+    cpu: cpus()[0]?.model, logicalCpus: cpus().length, ramBytes: totalmem(), os: release(), arch: process.arch,
+    validator, zstd: "zstd-codec@0.1.5", zstdLevel: 3, zstdBindingSha256: hash(binding), builds, repeats});
+  await new Promise((ok, fail) => server.once("error", fail).listen(0, "127.0.0.1", ok));
+  origin = "http://127.0.0.1:" + server.address().port;
+  for (const name of names) {
+    const [width, height, mipmaps] = cases[name];
+    activeStep = name + " source";
+    console.log("Starting", name);
+    input = await prepare(name, width, height);
+    const sourceSha256 = await fileHash(input), sourceBytes = (await stat(input)).size;
+    await record(name + "-input", {width, height, mipmaps, sourceSha256, sourceBytes});
+    await saveViews(name + "-source", (await inBrowser(page => page.evaluate(sourceViews))).result);
+    const {result: reference} = await inBrowser(page => page.evaluate(sampleWebP, {width, height, mipmaps}));
+    assert.equal(reference.length, mipmaps ? 1 + Math.floor(Math.log2(Math.max(width, height))) : 1);
+    if (name.startsWith("control")) await record(name + "-reference", reference);
+    // Source samples are sufficient for hash-paired rendering at every level.
+    reference.forEach(level => { delete level.pixels; });
+    if (name === "grid") {
+      for (const cancel of ["band", "assembly", "transfer"]) {
+        activeStep = "grid cancel during " + cancel;
+        const before = writeRequests;
+        const canceled = await inBrowser(page => cancelTrial(page, cancel, mipmaps));
+        assert.ok(canceled.result.canceled && canceled.result.size === 0);
+        assert.equal(writeRequests, before);
+        await record("cancel-" + cancel, {...canceled, writeRequests: writeRequests - before});
+      }
+    }
+    for (let i = 0; i < repeats; i++) {
+      const pair = {};
+      for (const mode of (i % 2 ? ["compact", "raw"] : ["raw", "compact"])) {
+        const label = name + "-" + (i + 1) + "-" + mode;
+        console.log("Starting", label);
+        pair[mode] = await measure(name, mode, mipmaps, reference, label);
+      }
+      const {raw, compact} = pair;
+      activeStep = name + " pair " + (i + 1);
+      compare(raw, compact);
+      if (name === "alpha" || name === "grid") {
+        assert.equal(compact.blocks.alpha, name === "alpha");
+        const anchors = compact.rendered.result.levels[0].samples.filter(p => p.x === 0 || p.x === width - 1);
+        assert.ok(anchors.every(p => Math.abs(p.source[3] - p.actual[3]) <= 8));
+        if (name === "alpha") {
+          const samples = compact.rendered.result.levels[0].samples;
+          const semi = samples.filter(p => p.x === (width >> 1));
+          assert.ok(semi.length && semi.every(p => Math.abs(p.actual[3] - 128) <= 8));
+          for (const y of [0, height - 1]) {
+            const landmark = samples.find(p => p.x === 0 && p.y === y);
+            assert.ok(landmark.actual.every((v, c) => Math.abs(v - landmark.source[c]) <= 24));
+          }
+        }
+      }
+      assert.equal(await fileHash(input), sourceSha256);
+      assert.equal(writeRequests, 0);
+      const summary = {name, width, height, mipmaps, run: i + 1, sourceBytes, sourceSha256,
+        rawBytes: raw.size, compactBytes: compact.size, compactOverRaw: compact.size / raw.size,
+        compactOverWebP: compact.size / sourceBytes, pairedLevels: reference.length, writeRequests};
+      await record(name + "-" + (i + 1) + "-pair", summary);
+      console.log(JSON.stringify(summary));
+    }
+  }
+} catch (error) {
+  await record("failure", {step: activeStep, message: String(error), stack: error.stack, browserMeasurement: error.browserMeasurement});
+  throw error;
+} finally { server.close(); }

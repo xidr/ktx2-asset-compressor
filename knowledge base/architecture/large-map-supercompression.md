@@ -42,7 +42,31 @@ Offline comparison using the retained synthetic 12,800-square qualification WebP
 
 This highly repetitive fixture establishes container and installed transcoder feasibility. A different synthetic 11,200-square WebP occupied 1,601,594 bytes. Its raw and Zstd textures occupied 167,255,840 and 14,486,781 bytes respectively. In that case the smaller KTX2 was still nine times the size of the WebP. Browser-side Zstd resource use, representative artwork and full-size GPU rendering remain to be qualified.
 
+## Browser worker pilot on a smaller battlemap
+
+The qualification-only worker streamed the shipped encoder’s 256-row UASTC bands into one Zstandard level-3 frame per mip. A lossless 5,743 × 2,191 crop of the Ruined Square WebP occupied 7,719,436 bytes and exceeded the single-pass cutoff by one pixel. Its base level used nine bands, ending with 143 rows. Raw and compact used the same WASM build and source. These measurements came from headless Chromium on the development host during concurrent checks.
+
+| Mipmaps | Levels | Raw KTX2 bytes | Compact KTX2 bytes | Saved vs. raw | Raw / compact encode time |
+|---|---:|---:|---:|---:|---:|
+| Off | 1 | 12,591,008 | 5,644,984 | 55.2% | 73.4 / 71.9 s |
+| On | 13 | 16,790,352 | 7,762,548 | 53.8% | 101.0 / 101.7 s |
+
+Khronos validation with warnings treated as errors passed for all four original outputs. Independent inflation found exactly one frame per compact level, with matching descriptors, alpha and raw UASTC block hashes at every mip. The installed Foundry 14.371 transcoder returned identical BC7 RGBA blocks across the entire chain. With mipmaps the compact file was 43,112 bytes larger than this WebP. This pilot covers the experimental encoder and transcoder. Full-size live GM and player rendering remains a release gate.
+
+The picker fixture also rendered every BC3 level through the installed Foundry worker and WebGL readback. The raw and compact hashes matched for every rendered level, including partial bands and transparent pixels. In the native-scale artwork crop, grout lines and cracks continued across the center strip boundary. The grid fixture also checked cancellation during band encoding, final assembly and transfer. All three returned zero output bytes, issued zero writes and released the worker.
+
+| Input and mipmaps | WebP bytes | Raw / compact KTX2 bytes | Raw / compact encode s | Raw / compact peak RSS MiB | Raw / compact BC3 transcode ms |
+|---|---:|---:|---:|---:|---:|
+| Artwork, off | 7,719,436 | 12,591,008 / 5,644,984 | 80.8 / 73.8 | 641 / 659 | 594 / 558 |
+| Artwork, on | 7,719,436 | 16,790,352 / 7,762,548 | 106.3 / 100.9 | 639 / 660 | 560 / 634 |
+| Grid and labels, on | 551,548 | 16,790,352 / 1,813,994 | 95.3 / 96.2 | 622 / 634 | 734 / 687 |
+| Portrait alpha overlay, on | 400,200 | 16,790,352 / 668,177 | 24.9 / 23.8 | 611 / 624 | 318 / 344 |
+
+Each row is one paired run on the four-logical-CPU Xeon E5-2699 v4 development host with Chromium 159 and SwiftShader. Peak RSS sums the browser process tree at 250 ms intervals. It includes the renderer and worker and can count shared pages more than once. The development GPU reported an 8,192 texture limit. The portrait uses 2,191 × 5,743 pixels. The other cases use 5,743 × 2,191.
+
 ## Qualification and release
+
+The repeatable picker harness records the source, raw and compact hashes, per-level block and rendered comparisons, seam crops, timings, browser process-tree RSS and cancellation outcomes. Its experimental dependency is supplied by the qualification host. The module manifest and production profile keep the existing choices. [Run the compact qualification](../../tests/qualification/compact/README.md)
 
 1. **Paired runs.** Use the same decoded inputs, dimensions, mipmap choice, bundled build, browser/device and transcode target for raw UASTC and the candidate. Include a detailed painted or photographic battlemap, a grid/text/line-art map, and an alpha-heavy overlay with transparent and semitransparent landmarks crossing row 255/256 and the final partial band. Run a representative 12,800 × 12,800 map with mipmaps **off and on** (one and 14 levels), plus landscape, portrait and odd dimensions. Keep the synthetic control for reproducibility. Record source and output hashes and exact bytes, raw-to-packed and WebP-to-packed ratios per file, including regressions.
 2. **Resources and appearance.** Record repeated wall-clock encode and Foundry load/transcode times, browser and worker peak memory including WASM and output assembly, baseline/peak/settled process RSS, device, sampling method, responsiveness and cleanup on cancel. Agree on representative hardware, tolerable added time and peak memory before selecting a production setting. Require completion there without OOM or forced downscaling. Strictly validate the worker’s unmodified output, check offsets, dimensions and every mip, decompress and compare UASTC blocks to the raw control, and transcode every level. For lossless packing require identical decoded levels and preserved alpha. Inspect the same crops at native scale and zoomed out for fine text, orientation, fringes and seams.
