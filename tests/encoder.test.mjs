@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
-import {copyFile, readFile} from "node:fs/promises";
+import {copyFile, mkdir, readFile} from "node:fs/promises";
 import {createRequire} from "node:module";
 import {join} from "node:path";
 import {after, before, test} from "node:test";
@@ -70,6 +70,8 @@ function inspectKtx2(bytes) {
   try {
     assert.ok(file.isValid());
     assert.ok(file.startTranscoding());
+    assert.ok(file.getKeyValueSize("KTXwriter") > 0);
+    assert.equal(file.getKeyValueSize("\x7f\x7f"), 0, "alignment padding must be outside the metadata");
     const levels = [];
     for (let level = 0; level < file.getLevels(); level++) {
       const {origWidth, origHeight} = file.getImageLevelInfo(level, 0, 0);
@@ -108,7 +110,9 @@ for (const preset of ["etc1s", "uastc"]) {
       assert.ok(encoded.detached);
       assert.equal(encoded.mainFactory, "undefined");
       assert.ok(files.includes(bundle + "basis_encoder.wasm"));
-      const output = inspectKtx2(Uint8Array.from(encoded.bytes));
+      const bytes = Uint8Array.from(encoded.bytes);
+      if (process.env.KTX_CLI) execFileSync(process.env.KTX_CLI, ["validate", "--warnings-as-errors", "-"], {input: bytes});
+      const output = inspectKtx2(bytes);
       assert.equal(output.etc1s, preset === "etc1s");
       assert.equal(output.uastc, preset === "uastc");
       assert.ok(output.srgb && output.alpha);
@@ -145,7 +149,9 @@ for (const mipmaps of [false, true]) {
     const worst = checkStripTexture(basis, bytes, reference);
     t.diagnostic(`${bytes.length} bytes, ${reference.length} levels, worst sampled channel error ${worst.toFixed(1)}/255`);
     if (process.env.KTX2_EVIDENCE_DIR) {
-      await copyFile(path, join(process.env.KTX2_EVIDENCE_DIR, `5743x2191-mips-${mode}.ktx2`));
+      const directory = join(process.env.KTX2_EVIDENCE_DIR, "suite");
+      await mkdir(directory, {recursive: true});
+      await copyFile(path, join(directory, `5743x2191-mips-${mode}.ktx2`));
     }
     if (process.env.KTX_CLI) execFileSync(process.env.KTX_CLI, ["validate", "--warnings-as-errors", path]);
   });

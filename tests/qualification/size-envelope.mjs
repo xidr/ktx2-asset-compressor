@@ -14,7 +14,7 @@ import {chromium} from "playwright";
 import {bounds, candidateWorker} from "./candidate.mjs";
 import {sampleWebP} from "./reference.mjs";
 
-const evidence = resolve(process.env.KTX2_EVIDENCE_DIR);
+const evidence = resolve(process.env.KTX2_EVIDENCE_DIR, "qualification");
 const ktx = process.env.KTX_CLI || "ktx";
 const validator = execFileSync(ktx, ["--version"], {encoding: "utf8"}).trim();
 const cases = [[11200, 11200, false], [11200, 11200, true], [11200, 1125, true],

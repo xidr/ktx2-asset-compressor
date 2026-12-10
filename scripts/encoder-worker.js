@@ -155,6 +155,23 @@ async function decodeSource(source, {width, height, quarterTurn}, path, profile)
   }
 }
 
+function removeUastcPaddingKey(bytes) {
+  const header = new DataView(bytes);
+  const start = header.getUint32(56, true);
+  const end = start + header.getUint32(60, true);
+  for (let entry = start; entry < end;) {
+    const length = header.getUint32(entry, true);
+    // v2_50 sometimes aligns the first UASTC block with a final 7f 7f 00 00
+    // key/value. Make it ordinary zero mip padding at the same file offset.
+    if (entry + 8 === end && length === 4 && header.getUint32(entry + 4, true) === 0x7f7f) {
+      header.setUint32(60, entry - start, true);
+      new Uint8Array(bytes, entry, 8).fill(0);
+      return;
+    }
+    entry += 4 + Math.ceil(length / 4) * 4;
+  }
+}
+
 function encodePixels(basis, {data, width, height}, preset, mipmaps, rawUastc = false) {
   const encoder = new basis.BasisEncoder();
   try {
@@ -173,6 +190,7 @@ function encodePixels(basis, {data, width, height}, preset, mipmaps, rawUastc = 
     let bytes;
     const size = encoder.encode({byteLength: 0xffffffff, set(view) { bytes = view.slice().buffer; }});
     if (!size || bytes?.byteLength !== size) throw new Error("Basis Universal could not encode this image.");
+    if (preset === "uastc" && !rawUastc) removeUastcPaddingKey(bytes);
     return bytes;
   } finally {
     encoder.delete();

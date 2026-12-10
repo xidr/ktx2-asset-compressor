@@ -24,3 +24,10 @@ Assign these fixes to a fresh Difficult CLI builder, rerun targeted checks and t
 - When a request is outside the profile’s strip bounds, report its applicable width, height and pixel limits. Preserve the single-pass limit message for a build without a strip range.
 
 Assign these fixes to a fresh Difficult CLI builder. Run the routing regressions and full suite, then have a fresh read-only CLI reviewer check the tested commit before batch 3.
+
+## Approved batch 4 fixes for `780a908`
+
+- Resolve strict KTX validator warning 7010 in the worker's single-pass output. Verify the legal 11,201 × 1,024 control, both single-pass presets, and the mipmap choices. Check the unmodified output and preserve its encoded texture data.
+- Separate qualification matrix and package-suite evidence paths so both commands can use one evidence root in either order. Verify both 5,743 × 2,191 outputs against their own fixtures.
+
+Use a fresh Difficult CLI builder, rerun the tests and the qualification matrix, and have a fresh read-only CLI reviewer inspect the tested commit before batch 5.
