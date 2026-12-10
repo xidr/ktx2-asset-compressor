@@ -13,6 +13,16 @@ Approved for three separately reviewed batches. Use separate CLI sessions for ea
 
 For each batch reproduce the failure, run targeted regressions, then the full npm suite with the isolated Foundry fixture. Review the committed, tested diff. Record results and pending evidence. Move lasting evidence to owning notes and remove PLAN.md before delivery.
 
+## Approved batch 1 correction
+
+The first review of `5d679b9` found two gaps in dispatch authorization and one gap in the provider integration. Its 96 targeted passes and 176 full-suite passes (one opt-in skip) did not cover conflicting permission from the receiving writer. The user accepted all three findings.
+
+1. Verify the actual receiving writer and its permission for the frozen source and directory immediately before dispatch. Cover disagreement between the displayed picker and the configured receiver, both in place and after navigation from a custom writable User Data root. Unknown authority or denial sends zero uploads and leaves the original field untouched.
+2. Freeze and recheck the writer used by an inherited delegating upload method. A change to the receiver or its method after preview must send zero uploads. Verify successful authorization still sends exactly one call for the original destination.
+3. Resolve the fixture-only permission extension. Keep the provider check attributable to the actual receiver. Document the supported integration, evidence and limits in the owning architecture record, and exercise it through the picker row and dialog. Preserve the stock path and direct custom behavior within the agreed permission contract.
+
+Use a fresh Difficult CLI builder and a separate read-only CLI reviewer. Run focused regressions against the prior commit, the corrected tests, and the full suite with installed Foundry 14.371. Report the tested commit, checks and review before batch 2.
+
 ## Separate public-release qualification
 
 Keep raw UASTC the local strip default and Compact selectable per conversion. Before public release compare the two shipped presets on the same representative 12,800 × 12,800 art with mipmaps off and on (1 and 14 levels). Require valid textures, equal blocks and rendered pixels at every mip, preserved alpha and seams, cancellation with zero uploads, and repeatable savings within agreed time and memory budgets. Verify full-size tile rendering after reload in independent GM and player sessions on capable GPUs using a module-manager install.
