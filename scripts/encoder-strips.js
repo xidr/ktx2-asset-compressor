@@ -42,12 +42,11 @@ function allocateTexture(levels, firstBand, descriptor) {
   return output;
 }
 
-function encodeUastcStrips(basis, bitmap, mipmaps, onProgress) {
-  const levels = stripLevels(bitmap.width, bitmap.height, mipmaps);
+// A consumer must finish with this band's borrowed views before returning.
+function visitUastcBands(basis, bitmap, levels, onProgress, consume) {
   const total = levels.reduce((sum, level) => sum + level.length, 0);
   let completed = 0;
   onProgress(completed, total);
-  let output;
   for (const level of levels) {
     const {width, height} = level;
     const canvas = new OffscreenCanvas(width, Math.min(bandHeight, height));
@@ -70,14 +69,21 @@ function encodeUastcStrips(basis, bitmap, mipmaps, onProgress) {
           descriptor[12] !== 166 || descriptor[14] !== 2) {
         throw new Error("Unexpected UASTC band format.");
       }
-      if (!output) output = allocateTexture(levels, band, descriptor);
-      // The UASTC DFD sample's channel is RGB (0) or RGBA (3). Any RGBA band
-      // makes the whole texture RGBA, even if the first band was opaque.
-      if (descriptor[31] === 3) output.set(descriptor, ktxHeaderSize + levels.length * levelEntrySize);
-      output.set(new Uint8Array(band, offset, length), level.offset + (y / 4) * Math.ceil(width / 4) * 16);
+      consume(level, y, band, descriptor, new Uint8Array(band, offset, length));
       completed += length;
       onProgress(completed, total);
     }
   }
+}
+
+function encodeUastcStrips(basis, bitmap, mipmaps, onProgress) {
+  const levels = stripLevels(bitmap.width, bitmap.height, mipmaps);
+  let output;
+  visitUastcBands(basis, bitmap, levels, onProgress, (level, y, band, descriptor, blocks) => {
+    if (!output) output = allocateTexture(levels, band, descriptor);
+    // Any RGBA band makes the whole texture RGBA, even if the first band was opaque.
+    if (descriptor[31] === 3) output.set(descriptor, ktxHeaderSize + levels.length * levelEntrySize);
+    output.set(blocks, level.offset + (y / 4) * Math.ceil(level.width / 4) * 16);
+  });
   return output.buffer;
 }

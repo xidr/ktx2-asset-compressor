@@ -47,7 +47,7 @@ async function prepare(t, {phase, bytes, locale, limits, textureLimit} = {}) {
     const probes = {
       inspect: ["if (phase !== \"inspecting\") return;", "true"],
       strips: ["const rows = Math.min(bandHeight, height - y);", "level === levels[0] && y === bandHeight"],
-      assembly: ["output.set(new Uint8Array(band, offset, length)", "level === levels.at(-1) && y + rows === height"]
+      assembly: ["output.set(blocks, level.offset", "level === levels.at(-1) && y + bandHeight >= level.height"]
     };
     const [anchor, condition] = probes[phase];
     const gate = `if (${condition}) {
