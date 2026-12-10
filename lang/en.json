@@ -10,6 +10,7 @@
       "preset": "Preset",
       "smaller": "Smaller file (ETC1S)",
       "detail": "Higher detail (UASTC)",
+      "noPresetForSize": "No preset available for this size",
       "mipmaps": "Mipmaps",
       "useField": "Use it in the current field",
       "noField": "This picker has no associated field.",

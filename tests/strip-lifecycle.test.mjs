@@ -21,7 +21,7 @@ function header(width, height) {
 
 async function stripSource(page) {
   if (!compressed) compressed = Buffer.from(await page.evaluate(async () => {
-    const canvas = new OffscreenCanvas(5743, 2191);
+    const canvas = new OffscreenCanvas(12800, 1125);
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#794733";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -153,37 +153,41 @@ for (const phase of ["inspect", "strips", "assembly"]) {
   });
 }
 
-test("strip conversion writes only its previewed UUID and applies the field before tile form save", async t => {
-  const {page, reads, source} = await prepare(t, {textureLimit: 4096});
-  const preview = await page.locator('[data-path="sibling"]').textContent();
-  assert.match(preview, /^maps\/candidate-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.ktx2$/);
-  await page.locator(convert).click({trial: true});
-  assert.equal(await page.locator('[name="preset"]').inputValue(), "uastc");
-  assert.ok(await page.locator('option[value="etc1s"]').isDisabled());
-  assert.equal(await page.locator('dialog [role="status"]').textContent(),
-    await page.evaluate(() => [
-      game.i18n.localize("ktx2-asset-compressor.dialog.stripWarning"),
-      game.i18n.format("ktx2-asset-compressor.dialog.rendererLimitWarning", {width: 5743, height: 2191, limit: 4096})
-    ].join(" ")));
-  await page.locator(convert).click();
-  await page.waitForFunction(() => fieldChanges.length === 1);
-  assert.deepEqual(await snapshot(page), {requests: ["inspect", "encode"], stops: 1, uploads: [preview],
-    fieldChanges: [preview], files: [sourcePath, preview], field: preview, persisted: sourcePath});
-  const result = await page.evaluate(async ({preview, sourcePath}) => {
-    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await files.get(sourcePath).arrayBuffer()));
-    const head = new DataView(await files.get(preview).slice(0, 48).arrayBuffer());
-    fieldA.form.requestSubmit();
-    return {hash: Array.from(hash), size: [20, 24, 40].map(offset => head.getUint32(offset, true)), persisted};
-  }, {preview, sourcePath});
-  assert.deepEqual(result.size, [5743, 2191, 13]);
-  assert.equal(result.persisted, preview);
-  assert.equal(Buffer.from(result.hash).toString("hex"), createHash("sha256").update(source).digest("hex"));
-  assert.equal(reads(), 1);
-});
+for (const locale of ["en", "ru"]) {
+  test(`${locale} strip conversion writes only its previewed UUID and applies the field before tile form save`, async t => {
+    const {page, reads, source} = await prepare(t, {locale, textureLimit: 4096});
+    const preview = await page.locator('[data-path="sibling"]').textContent();
+    assert.match(preview, /^maps\/candidate-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.ktx2$/);
+    await page.locator(convert).click({trial: true});
+    assert.equal(await page.locator('[name="preset"]').inputValue(), "uastc");
+    assert.equal(await page.locator('[name="preset"] option:checked').textContent(),
+      locale === "en" ? "Higher detail (UASTC)" : "Больше деталей (UASTC)");
+    assert.ok(await page.locator('option[value="etc1s"]').isDisabled());
+    assert.equal(await page.locator('dialog [role="status"]').textContent(),
+      await page.evaluate(() => [
+        game.i18n.localize("ktx2-asset-compressor.dialog.stripWarning"),
+        game.i18n.format("ktx2-asset-compressor.dialog.rendererLimitWarning", {width: 12800, height: 1125, limit: 4096})
+      ].join(" ")));
+    await page.locator(convert).click();
+    await page.waitForFunction(() => fieldChanges.length === 1);
+    assert.deepEqual(await snapshot(page), {requests: ["inspect", "encode"], stops: 1, uploads: [preview],
+      fieldChanges: [preview], files: [sourcePath, preview], field: preview, persisted: sourcePath});
+    const result = await page.evaluate(async ({preview, sourcePath}) => {
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await files.get(sourcePath).arrayBuffer()));
+      const head = new DataView(await files.get(preview).slice(0, 48).arrayBuffer());
+      fieldA.form.requestSubmit();
+      return {hash: Array.from(hash), size: [20, 24, 40].map(offset => head.getUint32(offset, true)), persisted};
+    }, {preview, sourcePath});
+    assert.deepEqual(result.size, [12800, 1125, 14]);
+    assert.equal(result.persisted, preview);
+    assert.equal(Buffer.from(result.hash).toString("hex"), createHash("sha256").update(source).digest("hex"));
+    assert.equal(reads(), 1);
+  });
+}
 
 for (const [width, height, locale, limits] of [
-  [11201, 1125, "en"], [1125, 11201, "ru"], [11201, 11200, "en"],
-  [11200, 11200, "ru", {...stripBounds, maxPixels: stripBounds.maxPixels - 1}]
+  [12801, 1125, "en"], [1125, 12801, "ru"], [12801, 12800, "en"],
+  [12800, 12800, "ru", {...stripBounds, maxPixels: stripBounds.maxPixels - 1}]
 ]) {
   test(`reject ${width} × ${height} in ${locale} through the picker and a conflicting worker request`, async t => {
     const bytes = header(width, height);
@@ -191,6 +195,11 @@ for (const [width, height, locale, limits] of [
     const message = await page.evaluate(data => game.i18n.format("ktx2-asset-compressor.dialog.outsideStripBounds",
       data), {width, height, ...(limits ?? stripBounds)});
     await page.getByText(message, {exact: true}).waitFor();
+    const preset = page.locator('dialog [name="preset"]');
+    assert.ok(await preset.isDisabled());
+    assert.equal(await preset.inputValue(), "");
+    assert.equal(await preset.locator("option:checked").textContent(),
+      locale === "en" ? "No preset available for this size" : "Для этого размера нет доступных предустановок");
     assert.ok(await page.locator(convert).isDisabled());
     await page.locator(convert).evaluate(button => button.click());
     await page.locator("dialog form").press("Enter");

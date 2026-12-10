@@ -17,8 +17,8 @@ import {sampleWebP} from "./reference.mjs";
 const evidence = resolve(process.env.KTX2_EVIDENCE_DIR, "qualification");
 const ktx = process.env.KTX_CLI || "ktx";
 const validator = execFileSync(ktx, ["--version"], {encoding: "utf8"}).trim();
-const cases = [[11200, 11200, false], [11200, 11200, true], [11200, 1125, true],
-  [1125, 11200, true], [5743, 2191, true], [11201, 1024, false]];
+const cases = [[12800, 12800, false], [12800, 12800, true], [12800, 1125, true],
+  [1125, 12800, true], [5743, 2191, true], [11201, 1024, false]];
 const root = new URL("../../", import.meta.url);
 const digest = data => createHash("sha256").update(data).digest("hex");
 const buildSha256 = digest(await readFile(new URL("vendor/basis-universal/basis_encoder.wasm", root)));

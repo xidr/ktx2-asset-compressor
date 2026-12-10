@@ -1,4 +1,4 @@
-export const stripBounds = Object.freeze({maxWidth: 11200, maxHeight: 11200, maxPixels: 125440000});
+export const stripBounds = Object.freeze({maxWidth: 12800, maxHeight: 12800, maxPixels: 163840000});
 
 // 4×4 static WebP generated in Chromium. Its decoded RGBA pixels were
 // encoded as mipmapped ETC1S with the vendored Basis Universal v2_50.

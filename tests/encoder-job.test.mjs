@@ -141,9 +141,9 @@ test("only the first EXIF chunk can authorize swapped bitmap dimensions", () => 
 
 test("inspection routes by the initialized profile before decoding any pixels", async () => {
   for (const [width, height, path, reason] of [
-    [11201, 1024, "single-pass", "within-limit"], [4096, 3072, "single-pass", "within-limit"],
-    [5743, 2191, "uastc-strips", "within-strip-bounds"], [11200, 11200, "uastc-strips", "within-strip-bounds"],
-    [11201, 1125, "unsupported", "outside-strip-bounds"], [1125, 11201, "unsupported", "outside-strip-bounds"]
+    [12801, 960, "single-pass", "within-limit"], [4096, 3072, "single-pass", "within-limit"],
+    [5743, 2191, "uastc-strips", "within-strip-bounds"], [12800, 12800, "uastc-strips", "within-strip-bounds"],
+    [12801, 1125, "unsupported", "outside-strip-bounds"], [1125, 12801, "unsupported", "outside-strip-bounds"]
   ]) {
     const worker = workerFixture();
     const {inspection} = await inspect(worker, width, height);
@@ -154,7 +154,7 @@ test("inspection routes by the initialized profile before decoding any pixels", 
     if (path === "unsupported") {
       const {error} = await encode(worker, inspection, {preset: "uastc"});
       assert.equal(error.stage, "validate");
-      assert.match(error.message, /11,200 pixels wide, 11,200 pixels high and 125,440,000 pixels total/);
+      assert.match(error.message, /12,800 pixels wide, 12,800 pixels high and 163,840,000 pixels total/);
       assert.equal(worker.calls.close, 1);
     }
     assert.equal(worker.calls.decode, 0);
@@ -218,10 +218,10 @@ test("the strip route enforces its worker profile and rejects ETC1S before decod
     assert.equal(worker.calls.decode, 0);
   }
   const worker = workerFixture();
-  const {inspection} = await inspect(worker, 11201, 11200);
+  const {inspection} = await inspect(worker, 12801, 12800);
   assert.equal(inspection.path, "unsupported");
   const {error} = await encode(worker, inspection, {path: "uastc-strips", preset: "uastc",
-    stripBounds: {maxWidth: 12000, maxHeight: 12000, maxPixels: 144000000}});
+    stripBounds: {maxWidth: 13000, maxHeight: 13000, maxPixels: 169000000}});
   assert.match(error.message, /disagrees with inspection/);
   assert.equal(error.stage, "validate");
   assert.equal(worker.calls.decode, 0);

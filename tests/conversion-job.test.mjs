@@ -280,11 +280,12 @@ test("the picker inspects the captured URL once and Convert sends real KTX2 byte
   assert.equal(result.renders, 1);
   assert.deepEqual(reads, ["http://fixture.test" + source]);
   assert.equal(await status(page).textContent(), `Saved ${output} (${bytes.length} bytes).`);
+  assert.equal(await page.getByLabel("Preset").inputValue(), "uastc");
   await page.evaluate(() => fieldA.form.requestSubmit());
   assert.equal(await page.evaluate(() => persisted), output);
 });
 
-for (const [locale, width, height] of [["en", 11201, 1024], ["ru", 1024, 11201]]) {
+for (const [locale, width, height] of [["en", 12801, 960], ["ru", 960, 12801]]) {
   test(`${locale} single-pass conversion can proceed when one axis exceeds the renderer limit`, async t => {
     const {page} = await jobFixture(t, {locale});
     const message = await page.evaluate(({width, height}) => {
@@ -419,6 +420,9 @@ test("closing during inspection releases the job and its late reply cannot chang
 for (const locale of ["en", "ru"]) {
   test(`${locale} dialog reports worker bounds and releases the unsupported input before submission`, async t => {
     const {page, reads} = await jobFixture(t, {locale});
+    const saved = {preset: locale === "en" ? "etc1s" : "uastc", mipmaps: false, useField: true};
+    await page.evaluate(options => game.settings.set("ktx2-asset-compressor", "conversionOptions", options), saved);
+    const preset = page.locator('dialog [name="preset"]');
     for (const bounds of [null, stripInspection.stripBounds]) {
       await page.evaluate(inspection => { window.inspectionResult = inspection; }, {
         ...stripInspection, width: 6971, height: 3091, path: "unsupported", stripBounds: bounds,
@@ -432,11 +436,22 @@ for (const locale of ["en", "ru"]) {
         assert.ok(message.includes(String(limit)));
       }
       assert.equal(await page.evaluate(() => terminated), reads.length);
+      await page.evaluate(() => { dialog.render(); });
+      assert.equal(await preset.inputValue(), "");
+      assert.ok(await preset.isDisabled());
       await attemptBlockedSubmit(page);
       await page.evaluate(() => dialog.close());
     }
     assert.deepEqual(await page.evaluate(() => [workerRequests.map(r => r.type), terminated, uploads, selections, fieldA.value]),
       [["inspect", "inspect"], 2, [], [], source]);
+    await page.evaluate(() => { window.inspectionResult = undefined; });
+    await page.locator('#picker [data-path="maps/other.webp"] button').click();
+    await ready(page);
+    assert.equal(await preset.inputValue(), saved.preset);
+    assert.ok(await preset.locator('[value="etc1s"]').isEnabled());
+    assert.ok(await preset.locator('[value="uastc"]').isEnabled());
+    assert.equal(await page.locator('dialog [name="mipmaps"]').isChecked(), saved.mipmaps);
+    assert.deepEqual(await page.evaluate(() => writes), [saved]);
   });
 }
 
@@ -902,6 +917,7 @@ for (const failure of ["read", "malformed", "animated", "disagreeing", "initiali
       animated: /Validating WebP failed\. Animated WebP/, disagreeing: /Validating WebP failed\..*dimensions disagree/,
       initialization: /Checking WebP and encoder failed\./, encoder: /Encoding KTX2 failed\. Encoder failed/};
     assert.match(await status(page).textContent(), reasons[failure]);
+    assert.equal(await page.getByLabel("Preset").inputValue(), "etc1s");
     await attemptBlockedSubmit(page);
     assert.deepEqual(await page.evaluate(([s, p]) => [files.get(s), files.get(p), uploads, fieldA.value], [source, output]),
       [input, [88], [], source]);

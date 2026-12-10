@@ -1,7 +1,9 @@
 ---
 title: Full-resolution strip conversion and device texture limits
 date: 2026-12-10
-status: accepted
+status: replaced in part
+replaced_by: "2026-12-10-expanded-strip-bounds.md"
+replaced_part: "The maximum strip dimensions and pixel count."
 tags: [architecture, encoder, conversion, rendering]
 ---
 

@@ -6,7 +6,7 @@ const wasm32 = Object.freeze({
   buildId: "basis-v2_50-wasm32-48d4e39c",
   integrity: "sha256-SNTjnMqh4pChfQDBOzU6coInu0ORCNXmyUT+argFUts=",
   singlePassPixelLimit: 12 * 1024 * 1024,
-  stripBounds: Object.freeze({maxWidth: 11200, maxHeight: 11200, maxPixels: 125440000})
+  stripBounds: Object.freeze({maxWidth: 12800, maxHeight: 12800, maxPixels: 163840000})
 });
 
 async function loadEncoder() {

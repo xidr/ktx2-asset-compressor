@@ -186,14 +186,14 @@ test("worker rejects animation and malformed WebP and reports decode failures", 
   largeCanvas.writeUIntLE(4095, 4, 3);
   largeCanvas.writeUIntLE(4095, 7, 3);
   const largeLossless = Buffer.from([0x2f, 0, 0, 0, 0]);
-  largeLossless.writeUInt32LE(11200 + 4095 * 16384, 1);
+  largeLossless.writeUInt32LE(12800 + 4095 * 16384, 1);
   const largeLossy = Buffer.from([0x10, 0, 0, 0x9d, 1, 0x2a, 0, 16, 0, 16]);
-  largeLossy.writeUInt16LE(11201, 6);
+  largeLossy.writeUInt16LE(12801, 6);
   const cases = [
     [animation, "validate", /animated/i],
     [webp(chunk("VP8X", largeCanvas)), "validate", /missing/],
-    [webp(chunk("VP8L", largeLossless)), "validate", /11,200 pixels wide, 11,200 pixels high and 125,440,000 pixels total/],
-    [webp(chunk("VP8 ", largeLossy)), "validate", /11,200 pixels wide, 11,200 pixels high and 125,440,000 pixels total/],
+    [webp(chunk("VP8L", largeLossless)), "validate", /12,800 pixels wide, 12,800 pixels high and 163,840,000 pixels total/],
+    [webp(chunk("VP8 ", largeLossy)), "validate", /12,800 pixels wide, 12,800 pixels high and 163,840,000 pixels total/],
     [webp(chunk("VP8X", extended)), "validate", /animated/i],
     [webp(chunk("ANIM", Buffer.alloc(6))), "validate", /animated/i],
     [webp(chunk("ANMF", Buffer.alloc(16))), "validate", /animated/i],

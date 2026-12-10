@@ -130,8 +130,12 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     const form = this.element.querySelector("form");
     const {preset, mipmaps, useField, restore} = form.elements;
     const locked = this.#stage !== "idle" && this.#stage !== "ready";
-    preset.querySelector('[value="etc1s"]').disabled = this.#strips;
-    preset.value = this.#effectivePreset;
+    if (this.#stage === "size-rejected") {
+      preset.replaceChildren(new Option(label("noPresetForSize"), ""));
+    } else {
+      preset.querySelector('[value="etc1s"]').disabled = this.#strips;
+      preset.value = this.#effectivePreset;
+    }
     mipmaps.checked = this.#options.mipmaps;
     useField.checked = Boolean(this.#context.binding && this.#options.useField);
     preset.disabled = mipmaps.disabled = restore.disabled = locked;
@@ -188,7 +192,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       } else {
         job.close();
         this.#controller = undefined;
-        this.#stage = "done";
+        this.#stage = "size-rejected";
         this.#message = stripBounds
           ? format("outsideStripBounds", {width, height, ...stripBounds})
           : format("aboveSinglePassLimit", {width, height, singlePassPixelLimit});
