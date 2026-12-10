@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {test} from "node:test";
 import {fixture, loadInstalledFilePicker} from "./picker-fixture.mjs";
+import {chunk, webp, webpContainer} from "./texture-fixtures.mjs";
 
 const directory = "maps/GM%20Assets/%2520";
 const uuid = "5b771946-9c60-49ef-8098-e8f481244d3b";
@@ -15,6 +16,18 @@ const convert = page => page.locator('dialog [data-action="convert"]').click();
 const status = page => page.getByRole("status");
 const waitForStage = (page, message) => page.waitForFunction(text =>
   document.querySelector('[role="status"]')?.textContent.includes(text), message);
+const ready = page => page.waitForFunction(() => document.querySelector('dialog [data-action="convert"]')?.disabled === false);
+
+async function attemptBlockedSubmit(page) {
+  const form = page.locator("dialog form");
+  assert.ok(await form.locator('[data-action="convert"]').isDisabled());
+  await form.evaluate(form => {
+    form.querySelector('[data-action="convert"]').click();
+    form.tabIndex = -1;
+  });
+  await form.press("Enter");
+  await form.evaluate(form => form.requestSubmit());
+}
 
 async function jobFixture(t, {realWorker = false, bound = true, locale = "en", bytes, httpStatus = 200, jobUUID = uuid, measuredProgress = false} = {}) {
   let input;
@@ -35,6 +48,10 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
   });
   input = bytes ?? generated;
   const reads = [];
+  await page.context().route("**/maps/other.webp", route => {
+    reads.push(route.request().url());
+    return route.fulfill({contentType: "image/webp", body: webp});
+  });
   await page.context().route("**/foundry/maps/**", async route => {
     reads.push(route.request().url());
     await route.fulfill({status: httpStatus, contentType: "image/webp", body: Buffer.from(input),
@@ -55,6 +72,7 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
     window.selections = [];
     window.renders = 0;
     window.terminated = 0;
+    window.workerRequests = [];
     fieldA.value = source;
     fieldB.value = "other.webp";
     window.persisted = source;
@@ -75,9 +93,12 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
     picker.render = async () => { window.renders++; render(); };
     if (!realWorker) {
       window.Worker = class {
-        postMessage({type, jobId, preset, mipmaps}) {
+        postMessage({type, jobId, path, preset, mipmaps, source}) {
+          workerRequests.push({type, jobId, path, hasSource: source instanceof ArrayBuffer});
           if (type === "inspect") {
-            this.onmessage({data: {type, jobId, inspection: {jobId, buildId: "fixture", path: "single-pass"}}});
+            window.inspectReply = (inspection = {path: "single-pass"}) =>
+              this.onmessage({data: {type, jobId, inspection: {jobId, buildId: "fixture", ...inspection}}});
+            if (!window.holdInspection) inspectReply(window.inspectionResult);
             return;
           }
           window.workerOptions = {preset, mipmaps};
@@ -216,20 +237,22 @@ test("fromButton dismissal preserves the owned field and applies the confirmed p
 
 test("a dialog without native upload explains the unavailable action and cannot dispatch from the button or form", async t => {
   const page = await fixture(t);
+  const requests = [];
+  page.on("request", req => requests.push(req.url()));
   await page.locator('#picker [data-name="An Inn.WeBp"] button').click();
   assert.ok(await page.getByRole("button", {name: "Convert", exact: true}).isDisabled());
   assert.ok(await page.getByText("File upload is unavailable", {exact: false}).isVisible());
-  const requests = [];
-  page.on("request", req => requests.push(req.url()));
-  await page.evaluate(() => dialog.element.querySelector("form").requestSubmit());
+  await attemptBlockedSubmit(page);
   assert.equal(await status(page).textContent(), "");
   assert.deepEqual(requests, []);
 });
 
-test("normal Convert reads the captured URL and sends real KTX2 bytes once to the previewed destination", async t => {
+test("the picker inspects the captured URL once and Convert sends real KTX2 bytes to the previewed destination", async t => {
   const {page, reads, input} = await jobFixture(t, {realWorker: true});
   await open(page);
-  assert.deepEqual(reads, []);
+  await ready(page);
+  assert.deepEqual(reads, ["http://fixture.test" + source]);
+  assert.deepEqual(await page.evaluate(() => [uploads, selections]), [[], []]);
   assert.equal(await page.locator('dd[data-path="sibling"]').textContent(), "maps/GM Assets/%20/" + filename);
   await page.getByLabel("Preset").selectOption("uastc");
   await page.getByLabel("Mipmaps").uncheck();
@@ -260,6 +283,117 @@ test("normal Convert reads the captured URL and sends real KTX2 bytes once to th
   await page.evaluate(() => fieldA.form.requestSubmit());
   assert.equal(await page.evaluate(() => persisted), output);
 });
+
+const stripInspection = {
+  path: "uastc-strips", reason: "within-strip-bounds", width: 5743, height: 2191,
+  singlePassPixelLimit: 12582912, stripBounds: {maxWidth: 6000, maxHeight: 2200, maxPixels: 13000000}
+};
+
+for (const locale of ["en", "ru"]) {
+  test(`${locale} strip preflight keeps the forced preset local and encodes the inspected job with the current mipmaps`, async t => {
+    const {page, reads} = await jobFixture(t, {locale});
+    const preset = page.locator('dialog [name="preset"]');
+    const mipmaps = page.locator('dialog [name="mipmaps"]');
+    const etc1s = preset.locator('[value="etc1s"]');
+    const close = () => page.locator('dialog [data-action="dismiss"]').click();
+    const small = () => page.locator('#picker [data-path="maps/other.webp"] button').click();
+    const warning = locale === "en" ? "This map exceeds the Smaller file limit." : "Эта карта превышает ограничение";
+    if (locale === "ru") {
+      await small();
+      await ready(page);
+      await preset.selectOption("uastc");
+      await close();
+    }
+
+    await page.evaluate(() => { window.holdInspection = true; });
+    await open(page);
+    await waitForStage(page, locale === "en" ? "Checking WebP and encoder" : "Проверка WebP и кодировщика");
+    await page.waitForFunction(() => workerRequests.at(-1)?.type === "inspect");
+    await page.evaluate(() => dialog.render());
+    await attemptBlockedSubmit(page);
+    assert.ok(await page.locator("progress").isVisible());
+    await page.evaluate(inspection => inspectReply(inspection), stripInspection);
+    await ready(page);
+    assert.ok((await status(page).textContent()).includes(warning));
+    assert.equal(await preset.inputValue(), "uastc");
+    assert.ok(await etc1s.isDisabled());
+    assert.equal(await page.evaluate(() => writes.length), locale === "en" ? 0 : 1);
+    if (locale === "ru") {
+      await page.locator('dialog [name="restore"]').click();
+      assert.equal(await preset.inputValue(), "uastc");
+      assert.ok(await etc1s.isDisabled());
+      assert.equal(await page.evaluate(() => writes.at(-1).preset), "etc1s");
+    }
+    await mipmaps.uncheck();
+    assert.deepEqual(await page.evaluate(() => writes.at(-1)), {preset: "etc1s", mipmaps: false, useField: true});
+    await page.evaluate(() => dialog.render());
+    assert.ok((await status(page).textContent()).includes(warning));
+    await page.locator("dialog form").evaluate(form => form.requestSubmit());
+    await page.waitForFunction(() => window.workerReply);
+    const [inspect, encode] = await page.evaluate(() => workerRequests.slice(-2));
+    assert.deepEqual(inspect, {type: "inspect", jobId: encode.jobId, path: undefined, hasSource: true});
+    assert.deepEqual(encode, {type: "encode", jobId: inspect.jobId, path: "uastc-strips", hasSource: false});
+    assert.deepEqual(await page.evaluate(() => workerOptions), {preset: "uastc", mipmaps: false});
+    assert.equal(reads.filter(url => url.endsWith(source)).length, 1);
+    await close();
+    await page.evaluate(() => { workerReply(); window.holdInspection = false; });
+
+    await small();
+    await ready(page);
+    assert.equal(await status(page).textContent(), "");
+    assert.ok(await etc1s.isEnabled());
+    assert.ok(await preset.locator('[value="uastc"]').isEnabled());
+    assert.equal(await preset.inputValue(), "etc1s");
+    assert.equal(await mipmaps.isChecked(), false);
+    await close();
+    assert.deepEqual(await page.evaluate(() => [terminated, workerRequests.filter(r => r.type === "inspect").length,
+      uploads, selections, fieldA.value]), [locale === "en" ? 2 : 3, locale === "en" ? 2 : 3, [], [], source]);
+  });
+}
+
+test("closing during inspection releases the job and its late reply cannot change a reopened dialog", async t => {
+  const {page, reads} = await jobFixture(t);
+  await page.evaluate(() => { window.holdInspection = true; });
+  await open(page);
+  await page.waitForFunction(() => window.inspectReply);
+  await page.evaluate(() => { window.lateReply = inspectReply; });
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.getByRole("alert").allTextContents(), ["Conversion canceled before upload."]);
+  await page.evaluate(() => { window.holdInspection = false; });
+  await open(page);
+  await ready(page);
+  await page.evaluate(inspection => lateReply(inspection), stripInspection);
+  assert.equal(await page.getByLabel("Preset").inputValue(), "etc1s");
+  assert.equal(await status(page).textContent(), "");
+  await page.evaluate(() => dialog.close());
+  assert.equal(reads.length, 2);
+  assert.deepEqual(await page.evaluate(() => [terminated, workerRequests.map(r => r.type), uploads, selections]),
+    [2, ["inspect", "inspect"], [], []]);
+});
+
+for (const locale of ["en", "ru"]) {
+  test(`${locale} dialog reports worker bounds and releases the unsupported input before submission`, async t => {
+    const {page, reads} = await jobFixture(t, {locale});
+    for (const bounds of [null, stripInspection.stripBounds]) {
+      await page.evaluate(inspection => { window.inspectionResult = inspection; }, {
+        ...stripInspection, width: 6971, height: 3091, path: "unsupported", stripBounds: bounds,
+        reason: bounds ? "outside-strip-bounds" : "above-single-pass-limit"
+      });
+      await open(page);
+      await waitForStage(page, "6971 × 3091");
+      const message = await status(page).textContent();
+      assert.ok(message.includes(locale === "en" ? "exceeds" : "превышает"));
+      for (const limit of bounds ? Object.values(bounds) : [stripInspection.singlePassPixelLimit]) {
+        assert.ok(message.includes(String(limit)));
+      }
+      assert.equal(await page.evaluate(() => terminated), reads.length);
+      await attemptBlockedSubmit(page);
+      await page.evaluate(() => dialog.close());
+    }
+    assert.deepEqual(await page.evaluate(() => [workerRequests.map(r => r.type), terminated, uploads, selections, fieldA.value]),
+      [["inspect", "inspect"], 2, [], [], source]);
+  });
+}
 
 test("closing during encoding cancels once and a late worker reply cannot upload or select", async t => {
   const {page, input} = await jobFixture(t);
@@ -309,6 +443,7 @@ for (const held of ["render", "callback"]) {
 
     await page.locator('#picker [data-path="maps/other.webp"] button').click();
     await page.evaluate(() => releasePicker());
+    await ready(page);
     assert.equal(await status(page).textContent(), "");
     assert.deepEqual(await page.evaluate(path => [
       originalDialog.element.isConnected, originalDialog.element.querySelector('[role="status"]').textContent,
@@ -701,22 +836,28 @@ test("silent listing acknowledgement preserves confirmed creation and ignores it
     selections, fieldA.value, fieldB.value, persisted]), [["newer.webp"], 0, 1, 1, [output], output, "other.webp", source]);
 });
 
-for (const failure of ["read", "malformed", "animated", "encoder"]) {
+for (const failure of ["read", "malformed", "animated", "disagreeing", "initialization", "encoder"]) {
   test(`${failure} failure reports the stage with zero uploads`, async t => {
     const bytes = failure === "malformed" ? [1, 2, 3] : failure === "animated"
-      ? [...Buffer.from("RIFF\x0c\0\0\0WEBPANIM\0\0\0\0", "binary")] : undefined;
+      ? [...Buffer.from("RIFF\x0c\0\0\0WEBPANIM\0\0\0\0", "binary")] : failure === "disagreeing"
+      ? [...webpContainer(chunk("VP8X", Buffer.alloc(10)), webp.subarray(12))] : undefined;
     const {page, input} = await jobFixture(t, {realWorker: failure !== "encoder", bytes, httpStatus: failure === "read" ? 404 : 200});
     await page.evaluate(path => files.set(path, [88]), output);
+    if (failure === "initialization") {
+      await page.context().route("**/basis_encoder.wasm", route => route.abort());
+    }
     await open(page);
-    await convert(page);
     if (failure === "encoder") {
+      await convert(page);
       await page.waitForFunction(() => window.workerError);
       await page.evaluate(() => workerError());
     }
     await waitForStage(page, "failed.");
     const reasons = {read: /Reading WebP failed\. HTTP 404/, malformed: /Validating WebP failed\. Invalid WebP/,
-      animated: /Validating WebP failed\. Animated WebP/, encoder: /Encoding KTX2 failed\. Encoder failed/};
+      animated: /Validating WebP failed\. Animated WebP/, disagreeing: /Validating WebP failed\..*dimensions disagree/,
+      initialization: /Checking WebP and encoder failed\./, encoder: /Encoding KTX2 failed\. Encoder failed/};
     assert.match(await status(page).textContent(), reasons[failure]);
+    await attemptBlockedSubmit(page);
     assert.deepEqual(await page.evaluate(([s, p]) => [files.get(s), files.get(p), uploads, fieldA.value], [source, output]),
       [input, [88], [], source]);
   });
@@ -733,8 +874,8 @@ test("reading reports measured progress and can close before any worker starts",
     }), {headers: {"content-length": "8"}}));
   });
   await open(page);
-  await convert(page);
   await page.waitForFunction(() => document.querySelector("progress").value === 0.25);
+  await attemptBlockedSubmit(page);
   assert.equal(await status(page).textContent(), "Reading WebP");
   await page.getByRole("button", {name: "Close", exact: true}).click();
   assert.deepEqual(await page.getByRole("alert").allTextContents(), ["Conversion canceled before upload."]);

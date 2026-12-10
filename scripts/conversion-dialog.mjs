@@ -1,4 +1,4 @@
-import {encodeWebP} from "./encoder.mjs";
+import {inspectWebP} from "./encoder.mjs";
 import {finishInPicker} from "./file-picker.mjs";
 import {prepareDestination, supportsUploadFilename} from "./native-upload.mjs";
 import {DEFAULT_OPTIONS, readPreferences, savePreferences} from "./preferences.mjs";
@@ -65,6 +65,8 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   #options = readPreferences();
   #create;
   #controller;
+  #job;
+  #strips = false;
   #stage = "idle";
   #message = "";
   #fraction;
@@ -79,7 +81,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       window: {title: "ktx2-asset-compressor.picker.convert"},
       content: dialogContent(picker.element.ownerDocument, context, decodeURIComponent(destination.path), uploadWarning),
       buttons: [
-        {action: "convert", label: prefix + "convert", disabled: Boolean(uploadWarning)},
+        {action: "convert", label: prefix + "convert", disabled: true},
         {action: "dismiss", label: "APPLICATION.ACTIONS.Close", type: "button"}
       ]
     });
@@ -92,33 +94,41 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   #bindOptions() {
     const {preset, mipmaps, useField, restore} = this.element.querySelector("form").elements;
     const change = changes => {
-      if (this.#stage !== "idle") return;
+      if (this.#stage !== "idle" && this.#stage !== "ready") return;
       this.#options = {...this.#options, ...changes};
       savePreferences(changes);
       this.#display();
     };
-    preset.addEventListener("change", () => change({preset: preset.value}));
+    preset.addEventListener("change", () => {
+      if (!this.#strips) change({preset: preset.value});
+    });
     mipmaps.addEventListener("change", () => change({mipmaps: mipmaps.checked}));
     useField.addEventListener("change", () => {
       if (this.#context.binding) change({useField: useField.checked});
     });
     restore.addEventListener("click", () => change(DEFAULT_OPTIONS));
-    this.#display();
+    if (this.#stage === "idle" && this.#create) void this.#inspect();
+    else this.#display();
+  }
+
+  get #effectivePreset() {
+    return this.#strips ? "uastc" : this.#options.preset;
   }
 
   #display() {
     const form = this.element.querySelector("form");
     const {preset, mipmaps, useField, restore} = form.elements;
-    const locked = this.#stage !== "idle";
-    preset.value = this.#options.preset;
+    const locked = this.#stage !== "idle" && this.#stage !== "ready";
+    preset.querySelector('[value="etc1s"]').disabled = this.#strips;
+    preset.value = this.#effectivePreset;
     mipmaps.checked = this.#options.mipmaps;
     useField.checked = Boolean(this.#context.binding && this.#options.useField);
     preset.disabled = mipmaps.disabled = restore.disabled = locked;
     useField.disabled = locked || !this.#context.binding;
-    form.querySelector('[data-action="convert"]').disabled = locked || !this.#create;
+    form.querySelector('[data-action="convert"]').disabled = this.#stage !== "ready";
     form.querySelector('[role="status"]').textContent = this.#message;
     const progress = form.querySelector("progress");
-    progress.hidden = !this.#controller;
+    progress.hidden = !["reading", "checking", "encoding", "uploading"].includes(this.#stage);
     progress.setAttribute("aria-label", this.#message);
     if (this.#fraction === undefined) progress.removeAttribute("value");
     else progress.value = this.#fraction;
@@ -141,18 +151,56 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   _onSubmit(target, event) {
     event.preventDefault();
     if (target?.dataset.action === "dismiss") return this.close();
-    if (this.#stage === "idle" && this.#create) return this.#run();
+    if (this.#stage === "ready") return this.#run();
   }
 
-  async #run() {
-    const options = {...this.#options, useField: Boolean(this.#context.binding && this.#options.useField)};
+  async #inspect() {
     const {signal} = this.#controller = new AbortController();
     this.#enter("reading");
     try {
       const source = await readWebP(this.#context.path, signal, (n, total) => this.#progress("reading", n, total));
       signal.throwIfAborted();
-      this.#enter("encoding");
-      const bytes = await encodeWebP(source, options, signal);
+      this.#enter("checking");
+      const job = await inspectWebP(source, signal);
+      signal.throwIfAborted();
+      const {path, width, height, singlePassPixelLimit, stripBounds} = job.inspection;
+      if (path === "single-pass" || path === "uastc-strips") {
+        this.#job = job;
+        this.#strips = path === "uastc-strips";
+        this.#message = this.#strips ? label("stripWarning") : "";
+        this.#stage = "ready";
+      } else {
+        job.close();
+        this.#controller = undefined;
+        this.#stage = "done";
+        this.#message = stripBounds
+          ? format("outsideStripBounds", {width, height, ...stripBounds})
+          : format("aboveSinglePassLimit", {width, height, singlePassPixelLimit});
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      this.#message = this.#failure(error);
+      this.#controller = undefined;
+      this.#stage = "done";
+    }
+    this.#display();
+  }
+
+  #failure(error) {
+    const stage = ["validate", "decode"].includes(error?.stage) ? error.stage : this.#stage;
+    return format("failed", {stage: label(stage), reason: error?.message || String(error)});
+  }
+
+  async #run() {
+    const options = {
+      preset: this.#effectivePreset,
+      mipmaps: this.#options.mipmaps,
+      useField: Boolean(this.#context.binding && this.#options.useField)
+    };
+    const {signal} = this.#controller;
+    this.#enter("encoding");
+    try {
+      const bytes = await this.#job.encode(options);
       signal.throwIfAborted();
       // This synchronous transition and the call that follows are the upload dispatch boundary.
       this.#enter("uploading");
@@ -165,10 +213,10 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       this.#message = format("saved", {path: this.#destination.path, size});
     } catch (error) {
       if (signal.aborted) return;
-      const stage = ["validate", "decode"].includes(error?.stage) ? error.stage : this.#stage;
-      this.#message = format("failed", {stage: label(stage), reason: error?.message || String(error)});
+      this.#message = this.#failure(error);
       return;
     } finally {
+      this.#job = undefined;
       this.#controller = undefined;
       if (!signal.aborted) {
         this.#stage = "done";
@@ -211,12 +259,13 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       this.#display();
       return this;
     }
-    if (this.#stage === "reading" || this.#stage === "encoding") {
-      this.#stage = "closed";
-      this.#controller.abort();
+    if (["reading", "checking", "encoding"].includes(this.#stage)) {
       ui.notifications.info(label("cancelled"));
     }
     this.#stage = "closed";
+    this.#controller?.abort();
+    this.#controller = undefined;
+    this.#job = undefined;
     return super.close(options);
   }
 }
