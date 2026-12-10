@@ -103,6 +103,7 @@ export function bindSettingHints(form) {
     event.stopPropagation();
     hovered = focused = undefined;
     select(undefined);
+    presetSpace.remove();
   }, {capture: true, signal});
   form.addEventListener("pointerleave", () => {
     presetSpace.remove();

@@ -291,5 +291,19 @@ test("a picker in a detached window owns its descriptions, popup and Escape hand
     });
     await clickMipmapsFromPreset(child, presetHint);
     assert.deepEqual(await page.evaluate(() => writes.map(value => value.mipmaps)), [false]);
+
+    // Keep the frame control reachable while the preset row is scrolled to the top.
+    await child.addStyleTag({content: 'dialog > [aria-label="Close window"] { position: fixed; top: 0; right: 0; z-index: 1; }'});
+    await child.getByRole("button", {name: "Close window"}).hover();
+    await child.keyboard.press("Shift+Tab");
+    await focused(child, selector("preset"));
+    await child.locator('[data-setting="preset"]').evaluate(row => row.scrollIntoView({block: "start"}));
+    const beforeHintY = (await mipmaps.boundingBox()).y;
+    await delayedHint(child, presetHint);
+    assert.ok((await mipmaps.boundingBox()).y > beforeHintY);
+    await child.keyboard.press("Escape");
+    await noHint(child);
+    assert.equal((await mipmaps.boundingBox()).y, beforeHintY);
+    await focused(child, selector("preset"));
   } finally { await child.close(); }
 });
