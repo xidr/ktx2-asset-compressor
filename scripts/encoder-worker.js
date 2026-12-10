@@ -1,13 +1,51 @@
 // Foundry serves this classic worker alongside the module's vendored Emscripten build.
 const basisDirectory = new URL("../vendor/basis-universal/", self.location.href);
 
-// v2_50's WASM32 wrapper enforces this limit for both LDR codecs.
-function checkDimensions(width, height) {
-  if (!width || !height) throw new Error("Invalid WebP dimensions.");
-  if (width * height > 12 * 1024 * 1024) throw new Error("The encoder supports up to 12,582,912 pixels.");
+// The qualified v2_50 WASM32 binary from vendor/basis-universal/README.md.
+const wasm32 = Object.freeze({
+  buildId: "basis-v2_50-wasm32-48d4e39c",
+  integrity: "sha256-SNTjnMqh4pChfQDBOzU6coInu0ORCNXmyUT+argFUts=",
+  singlePassPixelLimit: 12 * 1024 * 1024,
+  stripBounds: null
+});
+
+async function loadEncoder() {
+  importScripts(new URL("basis_encoder.js", basisDirectory).href);
+  const response = await fetch(new URL("basis_encoder.wasm", basisDirectory), {integrity: wasm32.integrity});
+  if (!response.ok) throw new Error(`Could not load the encoder (HTTP ${response.status}).`);
+  const basis = await BASIS({wasmBinary: await response.arrayBuffer()});
+  basis.initializeBasis();
+  return {basis, profile: wasm32};
 }
 
-function validateStaticWebP(source) {
+function routeImage({width, height}, profile) {
+  if (width * height <= profile.singlePassPixelLimit) return {path: "single-pass", reason: "within-limit"};
+  return {path: "unsupported", reason: "above-single-pass-limit"};
+}
+
+// Bitmap decoding can apply an EXIF quarter turn to the frame. Only IFD0 orientation
+// is relevant here. Bound every read to this metadata chunk and ignore unusable tags.
+function hasQuarterTurn(view, start, end) {
+  if (end - start >= 6 && view.getUint32(start) === 0x45786966 && view.getUint16(start + 4) === 0) start += 6;
+  if (end - start < 8) return false;
+  const order = view.getUint16(start);
+  const little = order === 0x4949;
+  if ((!little && order !== 0x4d4d) || view.getUint16(start + 2, little) !== 42) return false;
+  const directory = start + view.getUint32(start + 4, little);
+  if (directory < start + 8 || directory + 2 > end) return false;
+  const count = view.getUint16(directory, little);
+  if (directory + 2 + count * 12 > end) return false;
+  for (let i = 0; i < count; i++) {
+    const entry = directory + 2 + i * 12;
+    if (view.getUint16(entry, little) !== 0x0112 || view.getUint16(entry + 2, little) !== 3 ||
+        view.getUint32(entry + 4, little) !== 1) continue;
+    const orientation = view.getUint16(entry + 8, little);
+    return orientation >= 5 && orientation <= 8;
+  }
+  return false;
+}
+
+function inspectHeader(source) {
   const view = new DataView(source);
   const bytes = new Uint8Array(source);
   const tag = offset => String.fromCharCode(...bytes.subarray(offset, offset + 4));
@@ -18,7 +56,8 @@ function validateStaticWebP(source) {
 
   const uint24 = offset => view.getUint16(offset, true) + bytes[offset + 2] * 65536;
   let canvasWidth, canvasHeight;
-  let imageFound = false;
+  let frame;
+  let quarterTurn = false;
   for (let offset = 12; offset < bytes.length;) {
     if (offset + 8 > bytes.length) throw new Error("Truncated WebP chunk header.");
     const type = tag(offset);
@@ -34,14 +73,14 @@ function validateStaticWebP(source) {
     if (type === "VP8X") {
       canvasWidth = 1 + uint24(start + 4);
       canvasHeight = 1 + uint24(start + 7);
-      checkDimensions(canvasWidth, canvasHeight);
     }
     if (type === "VP8 " || type === "VP8L") {
-      if (imageFound || !length) throw new Error("Invalid WebP image chunk.");
+      if (frame || !length) throw new Error("Invalid WebP image chunk.");
       let width, height;
       if (type === "VP8L") {
         if (length < 5 || bytes[start] !== 0x2f) throw new Error("Invalid lossless WebP frame header.");
         const bits = view.getUint32(start + 1, true);
+        if (bits >>> 29) throw new Error("Invalid lossless WebP version.");
         width = 1 + (bits & 0x3fff);
         height = 1 + ((bits >>> 14) & 0x3fff);
       } else {
@@ -51,21 +90,26 @@ function validateStaticWebP(source) {
         width = view.getUint16(start + 6, true) & 0x3fff;
         height = view.getUint16(start + 8, true) & 0x3fff;
       }
-      checkDimensions(width, height);
+      if (!width || !height) throw new Error("Invalid WebP dimensions.");
       if (canvasWidth !== undefined && (width !== canvasWidth || height !== canvasHeight)) {
         throw new Error("WebP image dimensions disagree with the canvas.");
       }
-      imageFound = true;
+      frame = {width, height};
     }
+    if (type === "EXIF") quarterTurn = hasQuarterTurn(view, start, end);
     offset = next;
   }
-  if (!imageFound) throw new Error("WebP image chunk is missing.");
+  if (!frame) throw new Error("WebP image chunk is missing.");
+  return {...frame, quarterTurn};
 }
 
-async function decodePixels(source) {
+async function decodePixels(source, {width, height, quarterTurn}) {
   const bitmap = await createImageBitmap(new Blob([source], {type: "image/webp"}));
   try {
-    checkDimensions(bitmap.width, bitmap.height);
+    if (!(bitmap.width === width && bitmap.height === height) &&
+        !(quarterTurn && bitmap.width === height && bitmap.height === width)) {
+      throw new Error("Decoded WebP dimensions disagree with the inspected frame.");
+    }
     const surface = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = surface.getContext("2d", {colorSpace: "srgb"});
     context.drawImage(bitmap, 0, 0);
@@ -75,13 +119,7 @@ async function decodePixels(source) {
   }
 }
 
-async function encodePixels({data, width, height}, preset, mipmaps) {
-  if (!["etc1s", "uastc"].includes(preset) || typeof mipmaps !== "boolean") {
-    throw new Error("Invalid encoding options.");
-  }
-  importScripts(new URL("basis_encoder.js", basisDirectory).href);
-  const basis = await BASIS({locateFile: name => new URL(name, basisDirectory).href});
-  basis.initializeBasis();
+function encodePixels(basis, {data, width, height}, preset, mipmaps) {
   const encoder = new basis.BasisEncoder();
   try {
     encoder.setCreateKTX2File(true);
@@ -104,16 +142,54 @@ async function encodePixels({data, width, height}, preset, mipmaps) {
   }
 }
 
-self.addEventListener("message", async ({data: {source, preset, mipmaps}}) => {
+// One inspect and one encode per dedicated worker. Claim each phase before awaiting.
+let phase = "new";
+let job;
+self.addEventListener("message", async ({data}) => {
+  const {type, jobId} = data ?? {};
   let stage = "validate";
   try {
-    validateStaticWebP(source);
+    if (type === "inspect" && phase === "new") {
+      phase = "inspecting";
+      const {source} = data;
+      if (!(source instanceof ArrayBuffer) || !Number.isSafeInteger(jobId)) throw new Error("Invalid inspection request.");
+      const frame = inspectHeader(source);
+      stage = "encode";
+      const {basis, profile} = await loadEncoder();
+      if (phase !== "inspecting") return;
+      const {path, reason} = routeImage(frame, profile);
+      const {buildId, singlePassPixelLimit, stripBounds} = profile;
+      const inspection = {jobId, width: frame.width, height: frame.height, buildId, singlePassPixelLimit, stripBounds, path, reason};
+      job = {jobId, source, basis, profile, inspection};
+      phase = "ready";
+      self.postMessage({type, jobId, inspection});
+      return;
+    }
+
+    if (type !== "encode" || phase !== "ready" || jobId !== job.jobId || data.buildId !== job.profile.buildId) {
+      throw new Error("Stale encoder job or build.");
+    }
+    phase = "encoding";
+    const {source, basis, profile, inspection} = job;
+    const frame = inspectHeader(source);
+    const {path} = routeImage(frame, profile);
+    if (frame.width !== inspection.width || frame.height !== inspection.height ||
+        path !== inspection.path || path !== data.path || "source" in data) {
+      throw new Error("Encode request disagrees with inspection.");
+    }
+    if (path === "unsupported") throw new Error(`The encoder supports up to ${profile.singlePassPixelLimit.toLocaleString("en-US")} pixels.`);
+    const {preset, mipmaps} = data;
+    if (!["etc1s", "uastc"].includes(preset) || typeof mipmaps !== "boolean") throw new Error("Invalid encoding options.");
     stage = "decode";
-    const pixels = await decodePixels(source);
+    const pixels = await decodePixels(source, frame);
+    if (phase !== "encoding") return;
     stage = "encode";
-    const bytes = await encodePixels(pixels, preset, mipmaps);
-    self.postMessage({bytes}, [bytes]);
+    const bytes = encodePixels(basis, pixels, preset, mipmaps);
+    self.postMessage({type, jobId, bytes}, [bytes]);
   } catch (error) {
-    self.postMessage({error: {stage, message: error.message || String(error)}});
+    self.postMessage({type, jobId, error: {stage, message: error.message || String(error)}});
   }
-}, {once: true});
+  phase = "closed";
+  job = undefined;
+  self.close();
+});

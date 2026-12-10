@@ -75,12 +75,15 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
     picker.render = async () => { window.renders++; render(); };
     if (!realWorker) {
       window.Worker = class {
-        postMessage({source, preset, mipmaps}) {
+        postMessage({type, jobId, preset, mipmaps}) {
+          if (type === "inspect") {
+            this.onmessage({data: {type, jobId, inspection: {jobId, buildId: "fixture", path: "single-pass"}}});
+            return;
+          }
           window.workerOptions = {preset, mipmaps};
-          window.workerPixels = source.byteLength;
           // Even after terminate(), a deliberately late test reply can reach the old handler.
-          window.workerReply = (bytes = [11, 22, 33]) => this.onmessage({data: {bytes: Uint8Array.from(bytes).buffer}});
-          window.workerError = () => this.onmessage({data: {error: {stage: "encode", message: "Encoder failed"}}});
+          window.workerReply = (bytes = [11, 22, 33]) => this.onmessage({data: {type, jobId, bytes: Uint8Array.from(bytes).buffer}});
+          window.workerError = () => this.onmessage({data: {type, jobId, error: {stage: "encode", message: "Encoder failed"}}});
         }
         terminate() { window.terminated++; }
       };

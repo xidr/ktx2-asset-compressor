@@ -1,24 +1,75 @@
-// Transfers ownership of the source ArrayBuffer. The job can abort even a synchronous WASM encode.
-export async function encodeWebP(source, {preset, mipmaps}, signal) {
+// Transfers the compressed source once. The caller owns the job until encode, close or abort.
+let nextJobId = 0;
+export async function inspectWebP(source, signal) {
   signal?.throwIfAborted();
   const worker = new Worker(new URL("./encoder-worker.js", import.meta.url));
-  let onAbort;
-  try {
-    return await new Promise((resolve, reject) => {
-      onAbort = () => reject(signal.reason);
-      signal?.addEventListener("abort", onAbort, {once: true});
-      worker.onmessage = ({data}) => {
-        if (data.error) reject(Object.assign(new Error(data.error.message), {stage: data.error.stage}));
-        else resolve(data.bytes);
-      };
-      worker.onerror = event => {
-        event.preventDefault();
-        reject(Object.assign(new Error(event.message || "Encoder worker failed."), {stage: "encode"}));
-      };
-      worker.postMessage({source, preset, mipmaps}, [source]);
-    });
-  } finally {
+  const jobId = ++nextJobId;
+  let pending;
+  let closed = false;
+  let closeReason;
+  function close(reason = new DOMException("Encoder job closed.", "AbortError")) {
+    if (closed) return;
+    closed = true;
+    closeReason = reason;
     signal?.removeEventListener("abort", onAbort);
     worker.terminate();
+    pending?.reject(reason);
+    pending = undefined;
   }
+  const onAbort = () => close(signal.reason);
+  signal?.addEventListener("abort", onAbort, {once: true});
+  worker.onerror = event => {
+    event.preventDefault();
+    close(Object.assign(new Error(event.message || "Encoder worker failed."), {stage: "encode"}));
+  };
+  worker.onmessage = ({data}) => {
+    if (!pending || data.jobId !== jobId || data.type !== pending.type) return;
+    if (data.error) {
+      close(Object.assign(new Error(data.error.message), {stage: data.error.stage}));
+    } else {
+      pending.resolve(data);
+      pending = undefined;
+    }
+  };
+
+  function request(type, payload, transfer = []) {
+    return new Promise((resolve, reject) => {
+      pending = {type, resolve, reject};
+      worker.postMessage({type, jobId, ...payload}, transfer);
+    });
+  }
+
+  try {
+    const {inspection} = await request("inspect", {source}, [source]);
+    if (closed) throw closeReason;
+    // Keep the worker's snapshot independent of the controls displaying it.
+    Object.freeze(inspection);
+    let submitted = false;
+    return {
+      inspection,
+      close: () => close(),
+      async encode(options) {
+        if (closed) throw closeReason;
+        if (submitted) throw new Error("Encoder job is already running.");
+        submitted = true;
+        try {
+          const {preset, mipmaps} = options;
+          const {bytes} = await request("encode", {buildId: inspection.buildId, path: inspection.path, preset, mipmaps});
+          if (closed) throw closeReason;
+          return bytes;
+        } finally {
+          close();
+        }
+      }
+    };
+  } catch (error) {
+    close(error);
+    throw error;
+  }
+}
+
+// Existing dialog callers submit immediately after reading the source.
+export async function encodeWebP(source, {preset, mipmaps}, signal) {
+  const job = await inspectWebP(source, signal);
+  return job.encode({preset, mipmaps});
 }

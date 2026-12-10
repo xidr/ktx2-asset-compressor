@@ -36,7 +36,8 @@ async function fixture(t, {brokenWasm = false} = {}) {
   });
   await page.goto(origin);
   await page.evaluate(async prefix => {
-    const {encodeWebP} = await import(prefix + "scripts/encoder.mjs");
+    const {inspectWebP, encodeWebP} = await import(prefix + "scripts/encoder.mjs");
+    window.inspectWebP = inspectWebP;
     window.runEncoder = encodeWebP;
     const canvas = document.createElement("canvas");
     canvas.width = 64;
@@ -164,12 +165,13 @@ test("worker rejects animation and malformed WebP and reports decode failures", 
   const largeLossy = Buffer.from([0, 0, 0, 0x9d, 1, 0x2a, 0, 16, 0, 16]);
   const cases = [
     [animation, "validate", /animated/i],
-    [webp(chunk("VP8X", largeCanvas)), "validate", /12,582,912 pixels/],
+    [webp(chunk("VP8X", largeCanvas)), "validate", /missing/],
     [webp(chunk("VP8L", largeLossless)), "validate", /12,582,912 pixels/],
     [webp(chunk("VP8 ", largeLossy)), "validate", /12,582,912 pixels/],
     [webp(chunk("VP8X", extended)), "validate", /animated/i],
     [webp(chunk("ANIM", Buffer.alloc(6))), "validate", /animated/i],
     [webp(chunk("ANMF", Buffer.alloc(16))), "validate", /animated/i],
+    [webp(chunk("VP8L", Buffer.from([0x2f, 0, 0, 0, 0x20]))), "validate", /version/],
     [Buffer.from("not a WebP"), "validate", /RIFF/],
     [webp(Buffer.from("VP8L\x06\0\0\0xx", "binary")), "validate", /chunk length/],
     [webp(chunk("VP8X", Buffer.alloc(10)), chunk("VP8L", Buffer.from([0x2f, 1, 0, 0, 0]))), "validate", /dimensions/],
@@ -183,13 +185,13 @@ test("worker rejects animation and malformed WebP and reports decode failures", 
     assert.equal(result?.stage, stage);
     assert.match(result.message, message);
   }
-  assert.ok(!files.includes(bundle + "basis_encoder.js"));
+  assert.ok(files.includes(bundle + "basis_encoder.wasm"));
 });
 
 test("worker reports an encoder initialization failure", {timeout: 30000}, async t => {
   const {page} = await fixture(t, {brokenWasm: true});
   const result = await page.evaluate(async () => {
-    try { await runEncoder(sourceWebP, {preset: "uastc", mipmaps: false}); }
+    try { await inspectWebP(sourceWebP); }
     catch (error) { return {stage: error.stage, message: error.message}; }
   });
   assert.equal(result?.stage, "encode");
@@ -259,3 +261,31 @@ test("a one-pixel source can produce a KTX2 larger than its raw pixels", async t
   assert.ok(bytes.length > 4);
   assert.deepEqual(inspectKtx2(Uint8Array.from(bytes)).levels, [[1, 1]]);
 });
+
+// Read the actual KTX2 header and DFD model in Chromium so large outputs stay there.
+for (const preset of ["etc1s", "uastc"]) {
+  test(`single-pass ${preset} reaches 4096 × 3072 on the shipped build`, {timeout: 180000}, async t => {
+    const {page, files} = await fixture(t);
+    const result = await page.evaluate(async preset => {
+      const canvas = new OffscreenCanvas(4096, 3072);
+      canvas.getContext("2d").fillRect(0, 0, canvas.width, canvas.height);
+      const blob = await canvas.convertToBlob({type: "image/webp"});
+      const job = await inspectWebP(await blob.arrayBuffer());
+      const bytes = await job.encode({preset, mipmaps: false});
+      const header = new DataView(bytes);
+      const dfd = header.getUint32(48, true);
+      return {
+        inspection: job.inspection, dimensions: [header.getUint32(20, true), header.getUint32(24, true)],
+        levels: header.getUint32(40, true), model: header.getUint8(dfd + 12)
+      };
+    }, preset);
+    assert.deepEqual(result.inspection, {
+      jobId: 1, width: 4096, height: 3072, buildId: "basis-v2_50-wasm32-48d4e39c",
+      singlePassPixelLimit: 12582912, stripBounds: null, path: "single-pass", reason: "within-limit"
+    });
+    assert.deepEqual(result.dimensions, [4096, 3072]);
+    assert.equal(result.levels, 1);
+    assert.equal(result.model, preset === "etc1s" ? 163 : 166);
+    assert.equal(files.filter(path => path === bundle + "basis_encoder.wasm").length, 1);
+  });
+}
