@@ -14,7 +14,7 @@ The module adds a native File Picker row action, encodes a static WebP in the GM
 
 | Reader's question | Start here |
 |---|---|
-| Which preset and encoding path apply to this map’s dimensions? | [Size decision](../decisions/2026-12-10-original-resolution-encoding.md) · [Encoder preflight and worker contract](diagrams/04-component-implementation/conversion-contracts.md#size-preflight-and-encoding) |
+| Which preset, size limits and device warning apply to this map? | [Current strip bounds and renderer advisory](../decisions/2026-12-10-full-resolution-strip-conversion.md) · [Encoder preflight and worker contract](diagrams/04-component-implementation/conversion-contracts.md#size-preflight-and-encoding) |
 | Which picker conformance findings were fixed and how were they checked? | [WebP conversion architecture audit](2026-12-09-conversion-conformance-audit.md) |
 | Which findings remain from the WebP conversion design review? | [WebP conversion design review](2026-12-09-webp-conversion-design-review.md) |
 | What is this package and where does it meet Foundry or another package? | [Current system or module map](current-system-map.md) |
@@ -28,7 +28,7 @@ The module adds a native File Picker row action, encodes a static WebP in the GM
 
 The [dialog close decision](../decisions/2026-12-09-closing-a-running-conversion.md) defines cancellation during encoding and completion after upload dispatch. The [field-lifetime decision](../decisions/2026-12-09-conversion-field-lifetime.md) records how standalone pickers and closed tile forms behave.
 
-The [encoder and preference decision](../decisions/2026-12-09-conversion-options.md) defines first-use and restored values. The [size decision](../decisions/2026-12-10-original-resolution-encoding.md) supersedes its unconditional preset availability for large files. The [current installation decision](../decisions/2026-12-09-restore-module-only-installation.md) restores module-only delivery and withdraws the deployment option in the [previous writer decision](../decisions/2026-12-09-operator-installed-sibling-writer.md). The [UUID sibling decision](../decisions/2026-12-09-uuid-sibling-native-upload.md) supersedes the [earlier exact-name and exclusive-creation requirements](../decisions/2026-12-09-exclusive-sibling-creation.md). It approves native upload to a previewed random sibling and accepts the residual collision risk.
+The [encoder and preference decision](../decisions/2026-12-09-conversion-options.md) defines first-use and restored values. The [size decision](../decisions/2026-12-10-original-resolution-encoding.md) supersedes its unconditional preset availability for large files. The [current strip conversion decision](../decisions/2026-12-10-full-resolution-strip-conversion.md) replaces the live-rendering gate with a device-specific warning. The [current installation decision](../decisions/2026-12-09-restore-module-only-installation.md) restores module-only delivery and withdraws the deployment option in the [previous writer decision](../decisions/2026-12-09-operator-installed-sibling-writer.md). The [UUID sibling decision](../decisions/2026-12-09-uuid-sibling-native-upload.md) supersedes the [earlier exact-name and exclusive-creation requirements](../decisions/2026-12-09-exclusive-sibling-creation.md). It approves native upload to a previewed random sibling and accepts the residual collision risk.
 
 ## Diagrams
 

@@ -29,9 +29,11 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 | Close the originating field during conversion | Finish the upload. If field use was requested, report the saved path, size and unavailable field. Leave other forms alone. |
 | Handle failure | Identify the failing stage and reason, including unsupported animation, unreadable input, encoding failure, denied upload or filename collision. Report a known rejection without retry. A missing, ambiguous or mismatched reply triggers zero retries, listing refreshes or field applications. If upload succeeded and field selection failed, report the saved path and the field error. |
 
-### Accepted extension for large maps
+### Large maps and device texture limits
 
-The shipped WASM32 worker supports both presets through 12,582,912 pixels. The candidate selected UASTC and warned the GM before converting the 11,200-square WebP. In the live pilot, both the GM and player renderers rejected the full-size texture at their 8,192-pixel limit. Strip encoding remains disabled in production. [Size decision](../decisions/2026-12-10-original-resolution-encoding.md) · [Full-size GM and player results](../architecture/architecture-delivery-plan.md#batch-5-live-full-size-tile-2026-12-10)
+Through 12,582,912 pixels the worker offers both presets in one pass, even for an image wider or taller than 11,200 pixels. Above that cutoff, the dialog selects **Higher detail** for this file when each axis is at most 11,200 pixels and the image contains at most 125,440,000 pixels. The worker creates one original-resolution KTX2 using the selected mipmap setting. If the image exceeds the strip bounds, the dialog explains the limits and disables **Convert**. [Size policy](../decisions/2026-12-10-full-resolution-strip-conversion.md)
+
+Before **Convert**, the dialog warns if either dimension exceeds the active GM renderer’s texture limit. The GM can still convert the image. An unavailable limit leaves conversion available. In the 14.371 pilot, the GM saved a strictly validated 11,200-square KTX2. The GM and player devices each reported an 8,192-pixel limit and rejected the full-size texture on reload. [Full-size GM and player results](../architecture/architecture-delivery-plan.md#batch-5-live-full-size-tile-2026-12-10)
 
 ## Shipping condition
 

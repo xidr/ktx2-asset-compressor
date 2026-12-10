@@ -9,6 +9,17 @@ const label = key => game.i18n.localize(prefix + key);
 const format = (key, data) => game.i18n.format(prefix + key, data);
 const UPLOAD_IDLE_MS = 120_000;
 
+function rendererTextureLimit() {
+  try {
+    const gl = globalThis.canvas?.app?.renderer?.gl;
+    if (!gl || gl.isContextLost()) return;
+    const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if (Number.isSafeInteger(limit) && limit > 0) return limit;
+  } catch {
+    // Foundry can release the renderer while the File Picker is open.
+  }
+}
+
 async function readWebP(path, signal, progress) {
   const response = await fetch(path, {signal});
   if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
@@ -167,7 +178,12 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       if (path === "single-pass" || path === "uastc-strips") {
         this.#job = job;
         this.#strips = path === "uastc-strips";
-        this.#message = this.#strips ? label("stripWarning") : "";
+        const messages = this.#strips ? [label("stripWarning")] : [];
+        const limit = rendererTextureLimit();
+        if (limit !== undefined && (width > limit || height > limit)) {
+          messages.push(format("rendererLimitWarning", {width, height, limit}));
+        }
+        this.#message = messages.join(" ");
         this.#stage = "ready";
       } else {
         job.close();

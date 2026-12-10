@@ -3,8 +3,7 @@ import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import {test} from "node:test";
 import {action, fixture} from "./picker-fixture.mjs";
-import {bounds, candidateWorker} from "./qualification/candidate.mjs";
-import {chunk, webpContainer} from "./texture-fixtures.mjs";
+import {chunk, stripBounds, webpContainer} from "./texture-fixtures.mjs";
 
 const sourcePath = "maps/candidate.webp";
 const origin = "https://fixture.test";
@@ -33,7 +32,7 @@ async function stripSource(page) {
   return compressed;
 }
 
-async function prepare(t, {phase, bytes, locale, limits = bounds} = {}) {
+async function prepare(t, {phase, bytes, locale, limits, textureLimit} = {}) {
   const page = await fixture(t, {origin, locale});
   bytes ??= await stripSource(page);
   let reads = 0;
@@ -41,9 +40,7 @@ async function prepare(t, {phase, bytes, locale, limits = bounds} = {}) {
     reads++;
     return route.fulfill({contentType: "image/webp", body: bytes});
   });
-  let worker = await candidateWorker(limits);
-  let strips = await readFile(new URL("encoder-strips.js", scripts), "utf8");
-  let reached;
+  let reached, file, body;
   if (phase) {
     // Only the HTTP fixture rewrites the response. At the gate the real job has
     // parsed and loaded WASM, copied a complete band, or encoded its very last band.
@@ -58,18 +55,29 @@ async function prepare(t, {phase, bytes, locale, limits = bounds} = {}) {
       probe.open("GET", "/paused/${phase}", false);
       probe.send();
     }\n`;
-    const script = phase === "inspect" ? worker : strips;
+    file = phase === "inspect" ? "encoder-worker.js" : "encoder-strips.js";
+    const script = await readFile(new URL(file, scripts), "utf8");
     assert.equal(script.split(anchor).length, 2);
-    if (phase === "inspect") worker = worker.replace(anchor, gate + anchor);
-    else strips = strips.replace(anchor, gate + anchor);
+    body = script.replace(anchor, gate + anchor);
     let arrive;
     reached = new Promise(resolve => { arrive = resolve; });
     await page.context().route(origin + "/paused/" + phase, route => arrive(route));
+  } else if (limits) {
+    // The alternate profile makes area independently binding inside both axis limits.
+    file = "encoder-worker.js";
+    const script = await readFile(new URL(file, scripts), "utf8");
+    const anchor = "return {basis, profile: wasm32};";
+    assert.equal(script.split(anchor).length, 2);
+    body = script.replace(anchor, `return {basis, profile: {...wasm32, stripBounds: ${JSON.stringify(limits)}}};`);
   }
-  for (const [file, body] of [["encoder-worker.js", worker], ["encoder-strips.js", strips]]) {
+  if (file) {
     await page.context().route("**/scripts/" + file, route => route.fulfill({contentType: "text/javascript", body}));
   }
-  await page.evaluate(({sourcePath, bytes}) => {
+  await page.evaluate(({sourcePath, bytes, textureLimit}) => {
+    if (textureLimit) window.canvas = {app: {renderer: {gl: {
+      MAX_TEXTURE_SIZE: 0x0d33, isContextLost: () => false,
+      getParameter: key => key === 0x0d33 ? textureLimit : null
+    }}}};
     window.NativeWorker = Worker;
     window.requests = [];
     window.stops = 0;
@@ -107,7 +115,7 @@ async function prepare(t, {phase, bytes, locale, limits = bounds} = {}) {
       async browse(storage, directory) { return {target: directory, files: [...files.keys()]}; }
     };
     render();
-  }, {sourcePath, bytes: Array.from(bytes)});
+  }, {sourcePath, bytes: Array.from(bytes), textureLimit});
   await page.locator('[data-name="candidate.webp"] ' + action).click();
   return {page, reached, reads: () => reads, source: bytes};
 }
@@ -146,14 +154,17 @@ for (const phase of ["inspect", "strips", "assembly"]) {
 }
 
 test("strip conversion writes only its previewed UUID and applies the field before tile form save", async t => {
-  const {page, reads, source} = await prepare(t);
+  const {page, reads, source} = await prepare(t, {textureLimit: 4096});
   const preview = await page.locator('[data-path="sibling"]').textContent();
   assert.match(preview, /^maps\/candidate-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.ktx2$/);
   await page.locator(convert).click({trial: true});
   assert.equal(await page.locator('[name="preset"]').inputValue(), "uastc");
   assert.ok(await page.locator('option[value="etc1s"]').isDisabled());
   assert.equal(await page.locator('dialog [role="status"]').textContent(),
-    await page.evaluate(() => game.i18n.localize("ktx2-asset-compressor.dialog.stripWarning")));
+    await page.evaluate(() => [
+      game.i18n.localize("ktx2-asset-compressor.dialog.stripWarning"),
+      game.i18n.format("ktx2-asset-compressor.dialog.rendererLimitWarning", {width: 5743, height: 2191, limit: 4096})
+    ].join(" ")));
   await page.locator(convert).click();
   await page.waitForFunction(() => fieldChanges.length === 1);
   assert.deepEqual(await snapshot(page), {requests: ["inspect", "encode"], stops: 1, uploads: [preview],
@@ -171,14 +182,14 @@ test("strip conversion writes only its previewed UUID and applies the field befo
 });
 
 for (const [width, height, locale, limits] of [
-  [11201, 1125, "en", bounds], [1125, 11201, "ru", bounds], [11201, 11200, "en", bounds],
-  [11200, 11200, "ru", {...bounds, maxPixels: bounds.maxPixels - 1}]
+  [11201, 1125, "en"], [1125, 11201, "ru"], [11201, 11200, "en"],
+  [11200, 11200, "ru", {...stripBounds, maxPixels: stripBounds.maxPixels - 1}]
 ]) {
   test(`reject ${width} × ${height} in ${locale} through the picker and a conflicting worker request`, async t => {
     const bytes = header(width, height);
     const {page, reads} = await prepare(t, {bytes, locale, limits});
     const message = await page.evaluate(data => game.i18n.format("ktx2-asset-compressor.dialog.outsideStripBounds",
-      data), {width, height, ...limits});
+      data), {width, height, ...(limits ?? stripBounds)});
     await page.getByText(message, {exact: true}).waitFor();
     assert.ok(await page.locator(convert).isDisabled());
     await page.locator(convert).evaluate(button => button.click());

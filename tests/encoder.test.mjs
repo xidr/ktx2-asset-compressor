@@ -5,7 +5,7 @@ import {createRequire} from "node:module";
 import {join} from "node:path";
 import {after, before, test} from "node:test";
 import {chromium} from "playwright";
-import {chunk, exifOrientation, webpContainer as webp} from "./texture-fixtures.mjs";
+import {chunk, exifOrientation, stripBounds, webpContainer as webp} from "./texture-fixtures.mjs";
 import {checkStripTexture, prepareStripMap} from "./strip-qualification.mjs";
 
 const root = new URL("../", import.meta.url);
@@ -23,7 +23,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, {wasmBytes, candidateStrips = false} = {}) {
+async function fixture(t, {wasmBytes} = {}) {
   const page = await browser.newPage();
   t.after(() => page.close());
   const files = [];
@@ -35,13 +35,7 @@ async function fixture(t, {wasmBytes, candidateStrips = false} = {}) {
     const path = url.pathname.slice(prefix.length);
     files.push(path);
     const wasm = path.endsWith(".wasm");
-    let body = wasm && wasmBytes ? wasmBytes : await readFile(new URL(path, root));
-    if (candidateStrips && path === "scripts/encoder-worker.js") {
-      // Serve the same worker and integrity-checked binary with a fixture-only build profile.
-      assert.ok(body.includes("stripBounds: null"));
-      body = body.toString().replace("stripBounds: null",
-        "stripBounds: {maxWidth: 11200, maxHeight: 11200, maxPixels: 125440000}");
-    }
+    const body = wasm && wasmBytes ? wasmBytes : await readFile(new URL(path, root));
     return route.fulfill({contentType: wasm ? "application/wasm" : "text/javascript", body});
   });
   await page.goto(origin);
@@ -131,8 +125,8 @@ for (const preset of ["etc1s", "uastc"]) {
 
 for (const mipmaps of [false, true]) {
   const mode = mipmaps ? "on" : "off";
-  test(`candidate strips encode 5743 × 2191 with mipmaps ${mode}`, {timeout: 180000}, async t => {
-    const {page, files} = await fixture(t, {candidateStrips: true});
+  test(`shipped strips encode 5743 × 2191 with mipmaps ${mode}`, {timeout: 180000}, async t => {
+    const {page, files} = await fixture(t);
     const {inspection, reference, url} = await page.evaluate(prepareStripMap, mipmaps);
     assert.deepEqual([inspection.width, inspection.height, inspection.path, inspection.buildId],
       [5743, 2191, "uastc-strips", "basis-v2_50-wasm32-48d4e39c"]);
@@ -192,13 +186,14 @@ test("worker rejects animation and malformed WebP and reports decode failures", 
   largeCanvas.writeUIntLE(4095, 4, 3);
   largeCanvas.writeUIntLE(4095, 7, 3);
   const largeLossless = Buffer.from([0x2f, 0, 0, 0, 0]);
-  largeLossless.writeUInt32LE(4095 + 4095 * 16384, 1);
+  largeLossless.writeUInt32LE(11200 + 4095 * 16384, 1);
   const largeLossy = Buffer.from([0x10, 0, 0, 0x9d, 1, 0x2a, 0, 16, 0, 16]);
+  largeLossy.writeUInt16LE(11201, 6);
   const cases = [
     [animation, "validate", /animated/i],
     [webp(chunk("VP8X", largeCanvas)), "validate", /missing/],
-    [webp(chunk("VP8L", largeLossless)), "validate", /12,582,912 pixels/],
-    [webp(chunk("VP8 ", largeLossy)), "validate", /12,582,912 pixels/],
+    [webp(chunk("VP8L", largeLossless)), "validate", /11,200 pixels wide, 11,200 pixels high and 125,440,000 pixels total/],
+    [webp(chunk("VP8 ", largeLossy)), "validate", /11,200 pixels wide, 11,200 pixels high and 125,440,000 pixels total/],
     [webp(chunk("VP8X", extended)), "validate", /animated/i],
     [webp(chunk("ANIM", Buffer.alloc(6))), "validate", /animated/i],
     [webp(chunk("ANMF", Buffer.alloc(16))), "validate", /animated/i],
@@ -344,7 +339,7 @@ for (const preset of ["etc1s", "uastc"]) {
     }, preset);
     assert.deepEqual(result.inspection, {
       jobId: 1, width: 4096, height: 3072, buildId: "basis-v2_50-wasm32-48d4e39c",
-      singlePassPixelLimit: 12582912, stripBounds: null, path: "single-pass", reason: "within-limit"
+      singlePassPixelLimit: 12582912, stripBounds, path: "single-pass", reason: "within-limit"
     });
     assert.deepEqual(result.dimensions, [4096, 3072]);
     assert.equal(result.levels, 1);

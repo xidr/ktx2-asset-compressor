@@ -1,11 +1,15 @@
 ---
 title: Original-resolution WebP conversion by encoder capability
 date: 2026-12-10
-status: accepted
+status: replaced in part
+replaced_by: "2026-12-10-full-resolution-strip-conversion.md"
+replaced_part: "Successful live rendering as a condition for publishing encoder strip bounds."
 tags: [architecture, encoder, conversion, preferences]
 ---
 
 # Original-resolution WebP conversion by encoder capability
+
+The [current strip conversion decision](2026-12-10-full-resolution-strip-conversion.md) supersedes the publication condition in Consequences. The worker routing and per-file preset rules below still apply.
 
 ## Context
 

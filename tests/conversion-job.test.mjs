@@ -284,6 +284,51 @@ test("the picker inspects the captured URL once and Convert sends real KTX2 byte
   assert.equal(await page.evaluate(() => persisted), output);
 });
 
+for (const [locale, width, height] of [["en", 11201, 1024], ["ru", 1024, 11201]]) {
+  test(`${locale} single-pass conversion can proceed when one axis exceeds the renderer limit`, async t => {
+    const {page} = await jobFixture(t, {locale});
+    const message = await page.evaluate(({width, height}) => {
+      window.inspectionResult = {width, height, path: "single-pass"};
+      window.canvas = {app: {renderer: {gl: {
+        MAX_TEXTURE_SIZE: 0x0d33, isContextLost: () => false,
+        getParameter: key => key === 0x0d33 ? 8192 : null
+      }}}};
+      return game.i18n.format("ktx2-asset-compressor.dialog.rendererLimitWarning", {width, height, limit: 8192});
+    }, {width, height});
+    await open(page);
+    await ready(page);
+    assert.equal(await status(page).textContent(), message);
+    const preset = page.locator('dialog [name="preset"]');
+    assert.equal(await preset.inputValue(), "etc1s");
+    assert.ok(await preset.locator('option[value="uastc"]').isEnabled());
+    assert.deepEqual(await page.evaluate(() => writes), []);
+    await convert(page);
+    await page.waitForFunction(() => window.workerReply);
+    assert.deepEqual(await page.evaluate(() => workerOptions), {preset: "etc1s", mipmaps: true});
+  });
+}
+
+test("single-pass preflight stays ready at the renderer limit and when the limit is unavailable", async t => {
+  const {page} = await jobFixture(t);
+  for (const mode of ["equal", "below", "absent", "lost", "throws", "invalid"]) {
+    await page.evaluate(mode => {
+      const width = mode === "equal" ? 8192 : mode === "below" ? 8191 : 11201;
+      window.inspectionResult = {width, height: 1024, path: "single-pass"};
+      window.canvas = mode === "absent" ? undefined : {app: {renderer: {gl: {
+        MAX_TEXTURE_SIZE: 0x0d33, isContextLost: () => mode === "lost",
+        getParameter() {
+          if (mode === "throws") throw Error("Renderer unavailable");
+          return mode === "invalid" ? 0 : 8192;
+        }
+      }}}};
+    }, mode);
+    await open(page);
+    await ready(page);
+    assert.equal(await status(page).textContent(), "", mode);
+    await page.locator('dialog [data-action="dismiss"]').click();
+  }
+});
+
 const stripInspection = {
   path: "uastc-strips", reason: "within-strip-bounds", width: 5743, height: 2191,
   singlePassPixelLimit: 12582912, stripBounds: {maxWidth: 6000, maxHeight: 2200, maxPixels: 13000000}

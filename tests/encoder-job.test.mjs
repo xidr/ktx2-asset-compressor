@@ -3,7 +3,7 @@ import {readFile} from "node:fs/promises";
 import {test} from "node:test";
 import vm from "node:vm";
 import {inspectWebP} from "../scripts/encoder.mjs";
-import {chunk, exifOrientation, webp, webpContainer} from "./texture-fixtures.mjs";
+import {chunk, exifOrientation, stripBounds, webp, webpContainer} from "./texture-fixtures.mjs";
 
 const workerScript = await readFile(new URL("../scripts/encoder-worker.js", import.meta.url), "utf8");
 
@@ -140,33 +140,44 @@ test("only the first EXIF chunk can authorize swapped bitmap dimensions", () => 
 });
 
 test("inspection routes by the initialized profile before decoding any pixels", async () => {
-  for (const [width, height, path] of [
-    [11201, 1024, "single-pass"], [4096, 3072, "single-pass"], [5743, 2191, "unsupported"], [4096, 4096, "unsupported"]
+  for (const [width, height, path, reason] of [
+    [11201, 1024, "single-pass", "within-limit"], [4096, 3072, "single-pass", "within-limit"],
+    [5743, 2191, "uastc-strips", "within-strip-bounds"], [11200, 11200, "uastc-strips", "within-strip-bounds"],
+    [11201, 1125, "unsupported", "outside-strip-bounds"], [1125, 11201, "unsupported", "outside-strip-bounds"]
   ]) {
     const worker = workerFixture();
     const {inspection} = await inspect(worker, width, height);
     assert.deepEqual(inspection, {
-      jobId: 1, width, height, buildId: "basis-v2_50-wasm32-48d4e39c", stripBounds: null, singlePassPixelLimit: 12582912,
-      path, reason: path === "unsupported" ? "above-single-pass-limit" : "within-limit"
+      jobId: 1, width, height, buildId: "basis-v2_50-wasm32-48d4e39c", stripBounds, singlePassPixelLimit: 12582912,
+      path, reason
     });
     if (path === "unsupported") {
       const {error} = await encode(worker, inspection, {preset: "uastc"});
       assert.equal(error.stage, "validate");
-      assert.match(error.message, /12,582,912 pixels/);
+      assert.match(error.message, /11,200 pixels wide, 11,200 pixels high and 125,440,000 pixels total/);
       assert.equal(worker.calls.close, 1);
     }
     assert.equal(worker.calls.decode, 0);
     assert.equal(worker.calls.init, 1);
   }
+});
 
-  // A test-only initialized profile exercises the router independently of the shipped ceiling.
-  const worker = workerFixture();
-  vm.runInContext(`loadEncoder = async () => ({basis: {}, profile: {
-    buildId: "test-profile", singlePassPixelLimit: 16777216, stripBounds: null
-  }})`, worker.context);
-  const {inspection} = await inspect(worker, 4096, 4096);
-  assert.equal(inspection.buildId, "test-profile");
-  assert.equal(inspection.path, "single-pass");
+test("an alternate initialized profile uses its own single-pass ceiling and no strip fallback", async () => {
+  for (const [width, path] of [[4096, "single-pass"], [4097, "unsupported"]]) {
+    const worker = workerFixture();
+    vm.runInContext(`loadEncoder = async () => ({basis: {}, profile: {
+      buildId: "test-profile", singlePassPixelLimit: 16777216, stripBounds: null
+    }})`, worker.context);
+    const {inspection} = await inspect(worker, width, 4096);
+    assert.equal(inspection.buildId, "test-profile");
+    assert.equal(inspection.path, path);
+    if (path === "unsupported") {
+      assert.equal(inspection.reason, "above-single-pass-limit");
+      const {error} = await encode(worker, inspection);
+      assert.match(error.message, /16,777,216 pixels/);
+      assert.equal(worker.calls.decode, 0);
+    }
+  }
 });
 
 test("the worker refuses stale identity, incompatible options and replaced input before decode", async () => {
@@ -207,9 +218,11 @@ test("the strip route enforces its worker profile and rejects ETC1S before decod
     assert.equal(worker.calls.decode, 0);
   }
   const worker = workerFixture();
-  const {inspection} = await inspect(worker, 5743, 2191);
+  const {inspection} = await inspect(worker, 11201, 11200);
+  assert.equal(inspection.path, "unsupported");
   const {error} = await encode(worker, inspection, {path: "uastc-strips", preset: "uastc",
-    stripBounds: {maxWidth: 11200, maxHeight: 11200, maxPixels: 125440000}});
+    stripBounds: {maxWidth: 12000, maxHeight: 12000, maxPixels: 144000000}});
+  assert.match(error.message, /disagrees with inspection/);
   assert.equal(error.stage, "validate");
   assert.equal(worker.calls.decode, 0);
 });

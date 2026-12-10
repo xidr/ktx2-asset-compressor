@@ -21,6 +21,7 @@
       "reading": "Reading WebP",
       "checking": "Checking WebP and encoder",
       "stripWarning": "This map exceeds the Smaller file limit. Higher detail will preserve its original resolution.",
+      "rendererLimitWarning": "This image ({width} × {height}) exceeds this device’s texture limit of {limit} pixels per side. You can convert it, but this device cannot display it at full resolution.",
       "aboveSinglePassLimit": "This image ({width} × {height}) exceeds the encoder limit of {singlePassPixelLimit} pixels.",
       "outsideStripBounds": "This image ({width} × {height}) exceeds the strip encoding limits. The maximum width is {maxWidth}, the maximum height is {maxHeight}, and the total must be at most {maxPixels} pixels.",
       "encoding": "Encoding KTX2",

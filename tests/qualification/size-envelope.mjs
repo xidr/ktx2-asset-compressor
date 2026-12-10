@@ -11,7 +11,7 @@ import {pipeline} from "node:stream/promises";
 import {setTimeout as delay} from "node:timers/promises";
 import {fileURLToPath} from "node:url";
 import {chromium} from "playwright";
-import {bounds, candidateWorker} from "./candidate.mjs";
+import {stripBounds} from "../texture-fixtures.mjs";
 import {sampleWebP} from "./reference.mjs";
 
 const evidence = resolve(process.env.KTX2_EVIDENCE_DIR, "qualification");
@@ -20,13 +20,12 @@ const validator = execFileSync(ktx, ["--version"], {encoding: "utf8"}).trim();
 const cases = [[11200, 11200, false], [11200, 11200, true], [11200, 1125, true],
   [1125, 11200, true], [5743, 2191, true], [11201, 1024, false]];
 const root = new URL("../../", import.meta.url);
-const worker = await candidateWorker();
 const digest = data => createHash("sha256").update(data).digest("hex");
 const buildSha256 = digest(await readFile(new URL("vendor/basis-universal/basis_encoder.wasm", root)));
 const local = name => fileURLToPath(new URL(name, import.meta.url));
 await mkdir(evidence, {recursive: true});
 let input, output, written;
-const assets = new Set(["/scripts/encoder.mjs", "/scripts/encoder-strips.js",
+const assets = new Set(["/scripts/encoder.mjs", "/scripts/encoder-worker.js", "/scripts/encoder-strips.js",
   "/vendor/basis-universal/basis_encoder.js", "/vendor/basis-universal/basis_encoder.wasm"]);
 
 const server = createServer(async (req, res) => {
@@ -45,9 +44,6 @@ const server = createServer(async (req, res) => {
     } else if (req.url === "/source.webp") {
       res.setHeader("Content-Type", "image/webp");
       await pipeline(createReadStream(input), res);
-    } else if (req.url === "/scripts/encoder-worker.js") {
-      res.setHeader("Content-Type", "text/javascript");
-      res.end(worker);
     } else if (assets.has(req.url)) {
       res.setHeader("Content-Type", req.url.endsWith(".wasm") ? "application/wasm" : "text/javascript");
       await pipeline(createReadStream(new URL(req.url.slice(1), root)), res);
@@ -187,7 +183,7 @@ try {
     assert.ok(result.ticks > 0 && result.maxGapMs < 2000, JSON.stringify(result));
     assert.deepEqual([result.inspection.width, result.inspection.height, result.inspection.path,
       result.inspection.buildId, result.inspection.stripBounds], [width, height,
-      width * height <= 12582912 ? "single-pass" : "uastc-strips", "basis-v2_50-wasm32-48d4e39c", bounds]);
+      width * height <= 12582912 ? "single-pass" : "uastc-strips", "basis-v2_50-wasm32-48d4e39c", stripBounds]);
     const measurements = {name, chromium: browser.version(), buildSha256, bandRows: 256, validator,
       sourceSha256: digest(await readFile(input)), beforeKiB, peakKiB, idleKiB, workersAfter: page.workers().length, ...result};
     console.log(JSON.stringify(measurements));
