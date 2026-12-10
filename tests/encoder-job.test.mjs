@@ -5,6 +5,7 @@ import vm from "node:vm";
 import {inspectWebP} from "../scripts/encoder.mjs";
 import {chunk, exifOrientation, stripBounds, webp, webpContainer} from "./texture-fixtures.mjs";
 
+const stripScript = await readFile(new URL("../scripts/encoder-strips.js", import.meta.url), "utf8");
 const workerScript = await readFile(new URL("../scripts/encoder-worker.js", import.meta.url), "utf8");
 
 // A static VP8L header without a decodable payload makes any early pixel decode observable.
@@ -307,6 +308,62 @@ test("submission rechecks the first EXIF orientation even within the same single
   assert.deepEqual(worker.calls, {init: 1, decode: 0, bitmapClose: 0, close: 1});
 });
 
+for (const preset of ["uastc", "uastc-zstd"]) {
+  test(`${preset} strip phases surround decode, startup, first band and final assembly`, async () => {
+    const worker = workerFixture({bitmapSize: [5743, 2191]});
+    const {context} = worker;
+    const {inspection} = await inspect(worker, 5743, 2191);
+    const events = [];
+    const post = context.self.postMessage;
+    context.self.postMessage = data => {
+      assert.equal(data.jobId, inspection.jobId);
+      if (data.type === "encode-phase") events.push(data.phase);
+      if (data.type === "encode-progress") events.push([data.completed, data.total]);
+      post(data);
+    };
+    const decode = context.createImageBitmap;
+    context.createImageBitmap = () => { events.push("bitmap"); return decode(); };
+    context.Module = binding => {
+      events.push("init");
+      binding.ZstdCompressStreamBinding = class {
+        begin() { return true; }
+        transform(blocks, append) { append(blocks); return true; }
+        end() { return true; }
+        delete() {}
+      };
+      binding.onRuntimeInitialized();
+    };
+    // Exercise both production assemblers with one borrowed synthetic block.
+    // No bitmap pixels, Basis encoding or Zstandard compression are needed.
+    vm.runInContext(stripScript, context);
+    context.stripLevels = () => [{width: 4, height: 4, length: 16}];
+    context.visitUastcBands = (basis, image, levels, progress, consume) => {
+      progress(0, 16);
+      events.push("consume");
+      consume(levels[0], 0, new ArrayBuffer(80), new Uint8Array(32), new Uint8Array(16).fill(7));
+      progress(16, 16);
+    };
+    const allocate = context.allocateTexture;
+    context.allocateTexture = (...args) => { events.push("allocate"); return allocate(...args); };
+    const result = await encode(worker, inspection, {preset});
+    assert.equal(result.error, undefined);
+    const compact = preset === "uastc-zstd";
+    assert.deepEqual(events, ["decode", "bitmap", "preparingStrips", ...(compact ? ["startingZstd", "init"] : []),
+      "firstStrip", [0, 16], "consume", ...(compact ? [[16, 16], "assemblingCompact", "allocate"] : ["allocate", [16, 16]])]);
+    assert.deepEqual(new Uint8Array(result.bytes).slice(-16), new Uint8Array(16).fill(7));
+    assert.deepEqual(worker.calls, {init: 1, decode: 1, bitmapClose: 1, close: 1});
+  });
+}
+
+test("Compact initialization abort reports the failure and releases the bitmap", async () => {
+  const worker = workerFixture({bitmapSize: [5743, 2191]});
+  worker.context.Module = binding => binding.onAbort("WASM initialization failed");
+  const {inspection} = await inspect(worker, 5743, 2191);
+  const {error} = await encode(worker, inspection, {preset: "uastc-zstd"});
+  assert.deepEqual(error, {stage: "encode", message: "WASM initialization failed"});
+  assert.deepEqual(worker.calls, {init: 1, decode: 1, bitmapClose: 1, close: 1});
+});
+
 test("failed initialization and mismatched decoded dimensions close the job", async () => {
   const failed = workerFixture({failInit: true});
   assert.equal((await inspect(failed, 5, 7)).error.stage, "encode");
@@ -343,7 +400,9 @@ test("the job bridge scopes progress and terminal replies to the pending request
     const {jobId} = worker.messages[0];
     const inspected = {jobId, type: "inspect", inspection: {jobId, buildId: "fixture", path: "uastc-strips"}};
     const progress = {type: "encode-progress", jobId, completed: 16, total: 32};
+    const stage = {type: "encode-phase", jobId, phase: "firstStrip"};
     worker.reply(progress);
+    worker.reply(stage);
     if (phase === "inspect") {
       controller.abort();
       worker.reply(inspected);
@@ -356,12 +415,16 @@ test("the job bridge scopes progress and terminal replies to the pending request
         job.close();
       } else {
         const updates = [];
+        const phases = [];
         const onProgress = phase === "no observer" ? undefined : (...counts) => updates.push(counts);
-        const encoding = job.encode({preset: "uastc", mipmaps: true}, onProgress);
+        const onPhase = phase === "no observer" ? undefined : name => phases.push(name);
+        const encoding = job.encode({preset: "uastc", mipmaps: true}, onProgress, onPhase);
         await assert.rejects(job.encode({preset: "etc1s", mipmaps: false}), /already running/);
         worker.reply(inspected);
         worker.reply({type: "encode", jobId: jobId + 1, bytes: new ArrayBuffer(4)});
         worker.reply({...progress, jobId: jobId + 1});
+        worker.reply({...stage, jobId: jobId + 1});
+        worker.reply(stage);
         worker.reply(progress);
         const expected = onProgress ? [[16, 32]] : [];
         assert.deepEqual(updates, expected);
@@ -369,9 +432,11 @@ test("the job bridge scopes progress and terminal replies to the pending request
         const bytes = new ArrayBuffer(4);
         worker.reply({type: "encode", jobId, bytes});
         worker.reply({...progress, completed: 32});
+        worker.reply(stage);
         if (phase === "encode") await assert.rejects(encoding, {name: "AbortError"});
         else assert.equal(await encoding, bytes);
         assert.deepEqual(updates, expected);
+        assert.deepEqual(phases, onPhase ? ["firstStrip"] : []);
       }
       await assert.rejects(job.encode({preset: "etc1s", mipmaps: false}), {name: "AbortError"});
       job.close();

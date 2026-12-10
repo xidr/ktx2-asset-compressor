@@ -90,7 +90,7 @@ function encodeUastcStrips(basis, bitmap, mipmaps, onProgress) {
   return output.buffer;
 }
 
-function encodeZstdStrips(basis, bitmap, mipmaps, onProgress, zstd) {
+function encodeZstdStrips(basis, bitmap, mipmaps, onProgress, zstd, onAssemble) {
   const levels = stripLevels(bitmap.width, bitmap.height, mipmaps);
   let headerBytes, dfd, stream;
   try {
@@ -118,6 +118,7 @@ function encodeZstdStrips(basis, bitmap, mipmaps, onProgress, zstd) {
     });
   } finally { stream?.delete(); }
 
+  onAssemble?.();
   const output = allocateTexture(levels, headerBytes, dfd, 2); // KTX_SS_ZSTD
   for (const level of levels) {
     let offset = level.offset;

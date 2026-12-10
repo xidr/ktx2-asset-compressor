@@ -178,8 +178,10 @@ for (const locale of ["en", "ru"]) {
     await page.waitForFunction(() => fieldChanges.length === 1);
     const stages = await page.evaluate(() => stages);
     const encoding = locale === "en" ? "Encoding KTX2" : "Кодирование KTX2";
-    const updates = stages.filter(s => s.text.startsWith(encoding));
-    assert.equal(updates[0].value, 0);
+    const firstStrip = locale === "en" ? "Encoding the first strip" : "Кодирование первой полосы";
+    assert.deepEqual(stages.find(s => s.text === firstStrip), {text: firstStrip, value: -1});
+    const updates = stages.filter(s => s.text.startsWith(encoding + " — "));
+    assert.ok(updates[0].value > 0);
     assert.ok(updates.some(s => s.value > 0 && s.value < 0.99));
     assert.ok(updates.some(s => s.value > 0.995 && s.value < 1));
     assert.equal(updates.at(-1).value, 1);

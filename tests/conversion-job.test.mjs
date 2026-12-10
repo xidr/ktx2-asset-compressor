@@ -36,7 +36,7 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
     assert.equal(hash(webp), hash(input));
     assert.equal(hash(existing), hash([41, 42]));
   }});
-  const generated = await page.evaluate(async () => {
+  input = bytes ?? (!realWorker ? Array.from(webp) : await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 16;
     canvas.height = 8;
@@ -45,8 +45,7 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
     context.fillRect(0, 0, 8, 8);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/webp"));
     return Array.from(new Uint8Array(await blob.arrayBuffer()));
-  });
-  input = bytes ?? generated;
+  }));
   const reads = [];
   await page.context().route("**/maps/other.webp", route => {
     reads.push(route.request().url());
@@ -102,6 +101,7 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
             return;
           }
           window.workerOptions = {preset, mipmaps};
+          window.workerUpdate = data => this.onmessage({data: {jobId, ...data}});
           // Even after terminate(), a deliberately late test reply can reach the old handler.
           window.workerReply = (bytes = [11, 22, 33]) => this.onmessage({data: {type, jobId, bytes: Uint8Array.from(bytes).buffer}});
           window.workerError = () => this.onmessage({data: {type, jobId, error: {stage: "encode", message: "Encoder failed"}}});
@@ -412,8 +412,8 @@ for (const locale of ["en", "ru"]) {
     await page.locator("dialog form").evaluate(form => form.requestSubmit());
     await page.waitForFunction(() => window.workerReply);
     const [inspect, encode] = await page.evaluate(() => workerRequests.slice(-2));
-    assert.equal(await status(page).textContent(), locale === "en" ? "Encoding KTX2 — 0%" : "Кодирование KTX2 — 0%");
-    assert.equal(await page.locator("progress").getAttribute("value"), "0");
+    assert.equal(await status(page).textContent(), locale === "en" ? "Preparing strip encoding" : "Подготовка к кодированию полосами");
+    assert.equal(await page.locator("progress").getAttribute("value"), null);
     assert.deepEqual(inspect, {type: "inspect", jobId: encode.jobId, path: undefined, hasSource: true});
     assert.deepEqual(encode, {type: "encode", jobId: inspect.jobId, path: "uastc-strips", hasSource: false});
     assert.deepEqual(await page.evaluate(() => workerOptions), {preset: "uastc", mipmaps: false});
@@ -431,6 +431,47 @@ for (const locale of ["en", "ru"]) {
     await close();
     assert.deepEqual(await page.evaluate(() => [terminated, workerRequests.filter(r => r.type === "inspect").length,
       uploads, selections, fieldA.value]), [locale === "en" ? 2 : 3, locale === "en" ? 2 : 3, [], [], source]);
+  });
+}
+
+for (const locale of ["en", "ru"]) {
+  test(`${locale} Compact strip progress follows worker phases and completed bands`, async t => {
+    const {page} = await jobFixture(t, {locale});
+    await page.evaluate(inspection => { window.inspectionResult = inspection; }, {...stripInspection, compactAvailable: true});
+    await open(page);
+    await ready(page);
+    await page.locator('dialog [name="preset"]').selectOption("uastc-zstd");
+    await convert(page);
+    const labels = locale === "en"
+      ? ["Preparing strip encoding", "Decoding WebP", "Initializing Zstandard", "Encoding the first strip", "Assembling compact KTX2"]
+      : ["Подготовка к кодированию полосами", "Декодирование WebP", "Инициализация Zstandard", "Кодирование первой полосы", "Сборка компактного KTX2"];
+    const check = async (label, value) => {
+      const bar = page.locator("dialog progress");
+      assert.ok(await bar.isVisible());
+      assert.equal(await status(page).textContent(), label);
+      assert.equal(await bar.getAttribute("aria-label"), label);
+      assert.equal(await bar.getAttribute("value"), value);
+    };
+    const phase = phase => page.evaluate(phase => workerUpdate({type: "encode-phase", phase}), phase);
+    const progress = completed => page.evaluate(completed => workerUpdate({type: "encode-progress", completed, total: 32}), completed);
+    await check(labels[0], null);
+    await phase("decode");
+    await check(labels[1], null);
+    await phase("startingZstd");
+    await check(labels[2], null);
+    await phase("firstStrip");
+    await progress(0);
+    await check(labels[3], null);
+    const encoding = locale === "en" ? "Encoding KTX2" : "Кодирование KTX2";
+    await progress(16);
+    await check(encoding + " — 50%", "0.5");
+    await progress(32);
+    await check(encoding + " — 100%", "1");
+    await phase("assemblingCompact");
+    await check(labels[4], null);
+    await page.evaluate(() => workerReply());
+    await page.waitForFunction(() => uploads.length === 1);
+    await check(locale === "en" ? "Uploading KTX2" : "Загрузка KTX2", null);
   });
 }
 

@@ -28,6 +28,10 @@ export async function inspectWebP(source, signal) {
       pending.onProgress?.(data.completed, data.total);
       return;
     }
+    if (pending.type === "encode" && data.type === "encode-phase") {
+      pending.onPhase?.(data.phase);
+      return;
+    }
     if (data.type !== pending.type) return;
     if (data.error) {
       close(Object.assign(new Error(data.error.message), {stage: data.error.stage}));
@@ -37,9 +41,9 @@ export async function inspectWebP(source, signal) {
     }
   };
 
-  function request(type, payload, {transfer = [], onProgress} = {}) {
+  function request(type, payload, {transfer = [], onProgress, onPhase} = {}) {
     return new Promise((resolve, reject) => {
-      pending = {type, resolve, reject, onProgress};
+      pending = {type, resolve, reject, onProgress, onPhase};
       worker.postMessage({type, jobId, ...payload}, transfer);
     });
   }
@@ -53,14 +57,14 @@ export async function inspectWebP(source, signal) {
     return {
       inspection,
       close: () => close(),
-      async encode(options, onProgress) {
+      async encode(options, onProgress, onPhase) {
         if (closed) throw closeReason;
         if (submitted) throw new Error("Encoder job is already running.");
         submitted = true;
         try {
           const {preset, mipmaps} = options;
           const {buildId, path} = inspection;
-          const {bytes} = await request("encode", {buildId, path, preset, mipmaps}, {onProgress});
+          const {bytes} = await request("encode", {buildId, path, preset, mipmaps}, {onProgress, onPhase});
           if (closed) throw closeReason;
           return bytes;
         } finally {

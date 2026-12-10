@@ -221,13 +221,9 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     else progress.value = this.#fraction;
   }
 
-  #enter(stage) {
+  #enter(stage, message = stage) {
     this.#stage = stage;
-    if (stage === "encoding" && this.#stripPreset) {
-      this.#progress(stage, 0, 1); // Decode precedes the first assembled band.
-      return;
-    }
-    this.#message = label(stage);
+    this.#message = label(message);
     this.#fraction = undefined;
     this.#display();
   }
@@ -303,10 +299,15 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     const controller = this.#controller;
     const {signal} = controller;
     let savedPath;
-    this.#enter("encoding");
+    this.#enter("encoding", this.#stripPreset ? "preparingStrips" : "encoding");
     try {
-      const onProgress = this.#stripPreset ? (loaded, total) => this.#progress("encoding", loaded, total) : undefined;
-      let bytes = await this.#job.encode(options, onProgress);
+      const onProgress = (loaded, total) => {
+        if (this.#stripPreset && loaded > 0) this.#progress("encoding", loaded, total);
+      };
+      const onPhase = phase => {
+        if (this.#stripPreset && this.#stage === "encoding") this.#enter("encoding", phase);
+      };
+      let bytes = await this.#job.encode(options, onProgress, onPhase);
       this.#job = undefined;
       signal.throwIfAborted();
       // This synchronous transition and the call that follows are the upload dispatch boundary.

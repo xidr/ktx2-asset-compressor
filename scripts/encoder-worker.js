@@ -26,7 +26,8 @@ async function loadZstd() {
     binding.onAbort = reject;
     Module(binding);
   });
-  return binding;
+  // The Emscripten binding's then() resolves to itself.
+  return {ZstdCompressStreamBinding: binding.ZstdCompressStreamBinding};
 }
 
 function routeImage({width, height}, profile) {
@@ -251,21 +252,26 @@ self.addEventListener("message", async ({data}) => {
       throw new Error("Invalid encoding options.");
     }
     if (path === "uastc-strips" && preset === "etc1s") throw new Error("Strip encoding requires UASTC.");
+    const reportPhase = phase => self.postMessage({type: "encode-phase", jobId, phase});
     stage = "decode";
+    if (path === "uastc-strips") reportPhase("decode");
     const image = await decodeSource(source, frame, path, profile);
     try {
       if (phase !== "encoding") return;
       stage = "encode";
       let bytes;
       if (path === "uastc-strips") {
+        reportPhase("preparingStrips");
         importScripts("encoder-strips.js");
         const progress = (completed, total) => {
+          if (completed === 0) reportPhase("firstStrip");
           self.postMessage({type: "encode-progress", jobId, completed, total});
         };
         if (compact) {
+          reportPhase("startingZstd");
           const zstd = await loadZstd();
           if (phase !== "encoding") return;
-          bytes = encodeZstdStrips(basis, image, mipmaps, progress, zstd);
+          bytes = encodeZstdStrips(basis, image, mipmaps, progress, zstd, () => reportPhase("assemblingCompact"));
         } else {
           bytes = encodeUastcStrips(basis, image, mipmaps, progress);
         }
@@ -277,7 +283,7 @@ self.addEventListener("message", async ({data}) => {
       image.close?.(); // Strip mode keeps the decoded bitmap until the last band.
     }
   } catch (error) {
-    self.postMessage({type, jobId, error: {stage, message: error.message || String(error)}});
+    self.postMessage({type, jobId, error: {stage, message: error?.message || String(error)}});
   }
   phase = "closed";
   job = undefined;
