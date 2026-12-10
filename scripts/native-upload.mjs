@@ -109,7 +109,7 @@ export function nativeUploader(picker) {
   const upload = captured.upload;
   function createSibling({directory, source, filename}, bytes, progress, observation = {}) {
     if (!game.user?.isGM || game.user.id !== userId || game.user.can?.("FILES_UPLOAD") === false
-      || source !== "data" || !directory || picker.options?.allowUpload === false
+      || source !== "data" || typeof directory !== "string" || picker.options?.allowUpload === false
       || (picker.activeSource === source && picker.target === directory && !picker.canUpload)
       || picker.constructor !== captured || globalThis.CONFIG?.ux?.FilePicker !== configured
       || captured.upload !== upload || (usesConfiguration && configured.upload !== configuredUpload)) return {status: "rejected"};

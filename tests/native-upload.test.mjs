@@ -151,6 +151,29 @@ test("preview freezes the writer and checks GM, permission and directory at disp
   }
 });
 
+test("a custom picker can authorize one upload at the User Data root", async () => {
+  const {Stock, picker, requests, calls} = environment();
+  class Custom extends Stock {
+    get canUpload() { return this.canCreateFolder; }
+    static upload(source, directory, file) {
+      calls.push({writer: this, source, directory, file});
+      return {status: "success", path: file.name};
+    }
+  }
+  CONFIG.ux.FilePicker = Custom;
+  Object.setPrototypeOf(picker, Custom.prototype);
+  picker.sources.data.target = "";
+  const create = nativeUploader(picker);
+  assert.equal(create.measured, false);
+  const root = {...destination, directory: "", path: destination.filename};
+  assert.deepEqual(await create(root, bytes), {status: "created", path: root.path});
+  assert.equal(requests.length, 0);
+  assert.equal(calls.length, 1);
+  const [{writer, source, directory, file}] = calls;
+  assert.equal(writer, Custom);
+  assert.deepEqual([source, directory, file.name, await file.arrayBuffer()], ["data", "", root.filename, bytes]);
+});
+
 test("installed 14.371 picker uses measured transport and rechecks captured package restrictions after navigation", {
   skip: !process.env.FOUNDRY_INSTALL
 }, async () => {
@@ -162,8 +185,13 @@ test("installed 14.371 picker uses measured transport and rechecks captured pack
   game.world = {id: "current"};
   const create = nativeUploader(picker);
   assert.equal(create.measured, true);
+  picker.sources.data.target = "";
+  const root = {...destination, directory: "", path: destination.filename};
+  assert.equal(picker.canUpload, false);
+  assert.deepEqual(await create(root, bytes), {status: "rejected"});
   picker.activeSource = "public";
   picker.sources.public = {target: ""};
+  assert.deepEqual(await create(root, bytes), {status: "rejected"});
   assert.deepEqual(await create({...destination, directory: "worlds/other/maps"}, bytes), {status: "rejected"});
   const pending = create(destination, bytes);
   assert.equal(requests.length, 1);

@@ -4,20 +4,27 @@ let nextHintSet = 0;
 export function bindSettingHints(form) {
   const document = form.ownerDocument;
   const view = document.defaultView;
+  const content = form.closest(".window-content") ?? form;
   const controller = new view.AbortController();
   const {signal} = controller;
   const id = `ktx2-setting-${++nextHintSet}`;
   const tooltip = document.createElement("div");
-  tooltip.popover = "manual";
   tooltip.className = "ktx2-setting-tooltip";
   tooltip.setAttribute("role", "tooltip");
+  const presetSpace = document.createElement("div");
   let hovered, focused, active, timer;
 
   function position() {
-    if (!tooltip.matches(":popover-open")) return;
+    if (!tooltip.isConnected) return;
     const rect = active.row.getBoundingClientRect();
     const {width, height} = tooltip.getBoundingClientRect();
-    const above = view.innerHeight - rect.bottom < height && rect.top >= height;
+    if (active.control.name === "preset") {
+      // Overlay the file preview when it fits. Otherwise the row makes room below the select.
+      const previewTop = Math.max(0, content.getBoundingClientRect().top, form.getBoundingClientRect().top);
+      tooltip.style.position = rect.top - height >= previewTop ? "absolute" : "static";
+      return;
+    }
+    const above = rect.top >= height && view.innerHeight - rect.bottom < height;
     tooltip.style.top = `${above ? rect.top - height : rect.bottom}px`;
     tooltip.style.left = `${Math.max(0, Math.min(rect.left, view.innerWidth - width))}px`;
   }
@@ -26,21 +33,36 @@ export function bindSettingHints(form) {
     if (target?.control.disabled && !target.reason?.textContent) target = undefined;
     if (active === target) return;
     view.clearTimeout(timer);
-    if (tooltip.matches(":popover-open")) tooltip.hidePopover();
-    tooltip.remove();
+    // Keep controls under the pointer stationary through the move, press and release.
+    if (tooltip.isConnected && tooltip.style.position === "static") {
+      presetSpace.style.height = `${tooltip.offsetHeight}px`;
+      tooltip.replaceWith(presetSpace);
+    } else {
+      tooltip.remove();
+    }
     active = target;
     if (!target) return;
     timer = view.setTimeout(() => {
       if (!target.row.isConnected) return;
       tooltip.textContent = target.description;
-      target.row.append(tooltip);
-      tooltip.showPopover();
+      if (target.control.name === "preset") {
+        tooltip.removeAttribute("popover");
+        tooltip.style.cssText = "position: absolute; bottom: 100%; left: 0; width: 100%;";
+        presetSpace.remove();
+        target.row.append(tooltip);
+      } else {
+        tooltip.popover = "manual";
+        tooltip.removeAttribute("style");
+        target.row.append(tooltip);
+        tooltip.showPopover();
+      }
       position();
     }, 1000);
   }
 
   const settings = Array.from(form.querySelectorAll("[data-setting]"), row => {
     const name = row.dataset.setting;
+    if (name === "preset") row.style.position = "relative";
     const control = form.elements[name];
     const label = row.querySelector(`[data-label="${name}"]`);
     const hint = row.querySelector(`[data-label="${name}Hint"]`);
@@ -82,6 +104,9 @@ export function bindSettingHints(form) {
     hovered = focused = undefined;
     select(undefined);
   }, {capture: true, signal});
+  form.addEventListener("pointerleave", () => {
+    presetSpace.remove();
+  }, {signal});
   view.addEventListener("resize", position, {signal});
   document.addEventListener("scroll", position, {capture: true, signal});
 
@@ -115,7 +140,7 @@ export function bindSettingHints(form) {
       if (active === setting) {
         if (disabled && !proxy) {
           select(hovered === setting ? focused : hovered);
-        } else if (tooltip.matches(":popover-open")) {
+        } else if (tooltip.isConnected) {
           tooltip.textContent = setting.description;
           position();
         }
@@ -127,6 +152,7 @@ export function bindSettingHints(form) {
   function destroy() {
     controller.abort();
     select(undefined);
+    presetSpace.remove();
   }
   return {update, destroy};
 }

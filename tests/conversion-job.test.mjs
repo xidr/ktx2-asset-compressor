@@ -110,7 +110,7 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
       };
     }
     picker.constructor.upload = async (storage, target, file, body, options) => {
-      const path = target + "/" + foundry.utils.encodeURL("/" + file.name).slice(1);
+      const path = (target ? target + "/" : "") + foundry.utils.encodeURL("/" + file.name).slice(1);
       const destination = {directory: target, source: storage, filename: file.name, path};
       const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
       uploads.push({destination, bytes, type: file.type, body, options});
@@ -209,6 +209,33 @@ async function directPickerJob(t) {
 }
 
 const installedPicker = {skip: !process.env.FOUNDRY_INSTALL && "set FOUNDRY_INSTALL to the 14.371 application directory"};
+
+test("the custom root preview fills only its original field after the matching reply", async t => {
+  const {page, input} = await jobFixture(t);
+  const sourceName = source.split("/").pop();
+  const expected = output.split("/").pop();
+  await page.route("**/" + sourceName, route => route.fulfill({contentType: "image/webp", body: Buffer.from(input)}));
+  await page.evaluate(sourceName => {
+    picker.target = "";
+    Object.defineProperty(picker, "canUpload", {get: () => true});
+    picker.element.querySelector('[data-name="tile:50% Keep.webp.WeBp"]').dataset.path = sourceName;
+    fieldA.value = sourceName;
+    render();
+  }, sourceName);
+  await open(page);
+  assert.equal(await page.locator('dd[data-path="sibling"]').textContent(), filename);
+  await convert(page);
+  await page.waitForFunction(() => window.workerReply);
+  await page.evaluate(() => workerReply());
+  await page.waitForFunction(() => uploads.length === 1 || document.querySelector("dialog progress").hidden);
+  assert.deepEqual(await page.evaluate(() => [uploads.map(u => u.destination), selections, fieldA.value]), [
+    [{directory: "", source: "data", filename, path: expected}], [], sourceName
+  ]);
+  await page.evaluate(() => answer("created"));
+  await waitForStage(page, "Saved ");
+  assert.deepEqual(await page.evaluate(() => [uploads.length, selections, fieldA.value, fieldB.value]),
+    [1, [expected], expected, "other.webp"]);
+});
 
 test("fromButton replacement keeps B's native selection when A rerenders and its upload confirms", installedPicker, async t => {
   const page = await directPickerJob(t);

@@ -34,6 +34,28 @@ async function focused(page, selector) {
   assert.ok(await page.locator(selector).evaluate(el => el === el.ownerDocument.activeElement), selector);
 }
 
+async function clickMipmapsFromPreset(page, hint) {
+  const mipmaps = page.locator(selector("mipmaps"));
+  const before = await mipmaps.isChecked();
+  await page.addStyleTag({content: ":root { --font-body: monospace; --font-size-14: 18px; --font-size-16: 22px; }"});
+  const preset = page.locator(selector("preset"));
+  await preset.hover();
+  await delayedHint(page, hint);
+  const typography = await popup(page).evaluate(el => {
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
+    return [style.fontFamily, style.fontSize, style.lineHeight];
+  });
+  assert.deepEqual(typography, ["monospace", "18px", "22px"]);
+  await popup(page).hover();
+  await preset.hover();
+  assert.ok(await popup(page).isVisible());
+  const {x, y, width, height} = await mipmaps.boundingBox();
+  // A locator click can retry after interception. Exercise the user's first physical click.
+  await page.mouse.click(x + width / 2, y + height / 2);
+  assert.equal(await mipmaps.isChecked(), !before);
+  await focused(page, selector("mipmaps"));
+}
+
 for (const locale of ["en", "ru"]) {
   const catalog = JSON.parse(await readFile(new URL(`../lang/${locale}.json`, import.meta.url)));
   const strings = catalog["ktx2-asset-compressor"].dialog;
@@ -95,6 +117,8 @@ for (const locale of ["en", "ru"]) {
     await mipmaps.click();
     assert.equal(await mipmaps.isChecked(), false);
     assert.deepEqual(await page.evaluate(() => writes), [{preset: "etc1s", mipmaps: false, useField: true}]);
+    await clickMipmapsFromPreset(page, strings.presetHint);
+    assert.deepEqual(await page.evaluate(() => writes.map(value => value.mipmaps)), [false, true]);
   });
 
   for (const unavailable of ["etc1s", "all"]) {
@@ -259,5 +283,13 @@ test("a picker in a detached window owns its descriptions, popup and Escape hand
     await child.keyboard.press("Escape");
     await focused(child, selector("mipmaps"));
     assert.deepEqual(await page.evaluate(() => writes), []);
+    const presetHint = await child.locator('[data-label="presetHint"]').textContent();
+    await child.setViewportSize({width: 360, height: 480});
+    await child.locator('[data-setting="preset"]').evaluate(row => {
+      row.ownerDocument.body.style.minHeight = "200vh";
+      row.scrollIntoView({block: "start"});
+    });
+    await clickMipmapsFromPreset(child, presetHint);
+    assert.deepEqual(await page.evaluate(() => writes.map(value => value.mipmaps)), [false]);
   } finally { await child.close(); }
 });
