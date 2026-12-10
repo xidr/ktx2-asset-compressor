@@ -14,6 +14,8 @@ The dialog reads and inspects the compressed source on open. The sequence follow
 
 Each dialog generates its UUID when preparing the preview. In this sequence, UUID represents the full value shown to the GM. [Native upload integration](../../architecture-delivery-plan.md#native-upload-integration)
 
+The [proposed transfer and settings workflow](../04-component-implementation/conversion-preview-and-upload.md) follows this same tile through measured upload, delayed confirmation and one optional field change. The maintainer retained UUID previews for this work.
+
 ```mermaid
 sequenceDiagram
     actor GM

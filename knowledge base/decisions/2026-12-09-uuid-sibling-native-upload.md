@@ -23,6 +23,8 @@ Keeping exact naming and atomic creation would defer delivery on this backend. T
 
 ## Consequences
 
+The maintainer subsequently considered readable numbered names and retained this UUID policy pending support for exclusive creation. [Readable naming decision](2026-12-10-readable-names-require-exclusive-creation.md)
+
 Two GMs normally preview different destinations and can both save, even with different encoder settings. With two successful replies each dialog reports its own path and size. An existing plain `inn.ktx2` and the WebP are never upload targets. Existing assets, references and preferences require no migration.
 
 If the generated name is already occupied when Foundry checks, native upload rejects it. Report the available reason, leave the field alone and stop there. If both requests happen to use the same UUID and both pass the existence check before placement, both may receive success for the same path and one payload may replace the other. Both fields could then refer to that one path. The module makes no second attempt under a different name.

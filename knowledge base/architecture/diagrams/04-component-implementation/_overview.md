@@ -1,7 +1,7 @@
 ---
 title: "Level 4 · Component implementation"
 created: 2026-12-07
-updated: 2026-12-09
+updated: 2026-12-10
 status: draft
 tags: [architecture, template]
 ---
@@ -37,6 +37,7 @@ Add a short, named Markdown page beside this index. Give the page its reader que
 
 | Diagram | Parent or entry point | Status, revision, and evidence |
 |---|---|---|
+| [From a WebP row to a confirmed tile field](conversion-preview-and-upload.md) | [Tile conversion](../03-workflows/convert-one-webp.md) | Proposed from `8801ee0`. Includes the measured transport, reply lifetime, localized hints and gated naming and encoder changes. |
 | [Conversion component contracts](conversion-contracts.md) | [Tile conversion](../03-workflows/convert-one-webp.md) | Accepted contracts and [picker adapter trace](conversion-contracts.md#applying-a-confirmed-path-in-the-picker). Traced at `25e59b1` on 14.371. [Closed findings and verification](../../2026-12-09-conversion-conformance-audit.md#fixes-and-caller-verification). |
 
 [Workflows](../03-workflows/_overview.md) · [Component boundaries](../../component-boundaries.md) · [Architecture index](../../_overview.md)

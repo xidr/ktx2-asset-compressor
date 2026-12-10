@@ -19,6 +19,17 @@ The first caller is an existing tile’s native texture picker on Foundry 14.371
 - [x] Verify GM conversion, field selection, normal tile save and dismissal, and rendering after reload on the deployed module. [Live pilot results](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
 - [x] Verify player rendering after reload and GM-only controls under the world’s normal permissions in an isolated player session. Record console observations. [Live pilot results](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
 
+## Next conversion workflow at 8801ee0
+
+| Scheduling status | Work and completion evidence |
+|---|---|
+| Ready, first priority | Measured stock upload and reliable acknowledgement with the current UUID preview. Verify a transfer advancing beyond two minutes, stalled and resumed transfers, late success, lost replies, permissions, custom pickers and original field lifetime. [Transport contract and checks](diagrams/04-component-implementation/conversion-preview-and-upload.md#measured-upload-and-confirmation) |
+| Ready independently | English and Russian one-second settings hints for pointer and keyboard, including unavailable presets. [Hint copy and interaction](diagrams/04-component-implementation/conversion-preview-and-upload.md#one-second-settings-hints) |
+| Experiment, then conditional integration | Qualify per-level Zstandard on UASTC strips in the bundled browser worker. Compare against raw UASTC on representative art including 12,800 square with mipmaps on and off, and verify both roles render on capable hardware. [Full-size feasibility and qualification gates](large-map-supercompression.md) |
+| Deferred by maintainer | Keep UUID naming until module-only storage supports permission-checked exclusive creation. Then qualify first-free readable names and explicit re-preview on conflict. [Naming decision](../decisions/2026-12-10-readable-names-require-exclusive-creation.md) |
+
+Carry the [cross-component acceptance checks](diagrams/04-component-implementation/conversion-preview-and-upload.md#planner-acceptance-checks) into the implementation plan. The results below describe earlier revisions.
+
 ## Native upload integration
 
 The [production picker row](../../scripts/main.mjs) opens the [conversion dialog](../../scripts/conversion-dialog.mjs) with the [native upload adapter](../../scripts/native-upload.mjs). Each conversion captures one UUID filename before preview and submits it once through the signed-in GM’s FilePicker. A matching success identifies the path and the dialog reports the submitted byte count. [Accepted naming and collision behavior](../decisions/2026-12-09-uuid-sibling-native-upload.md)

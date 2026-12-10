@@ -14,6 +14,7 @@ The module adds a native File Picker row action, encodes a static WebP in the GM
 
 | Reader's question | Start here |
 |---|---|
+| How should a GM preview, transfer and confirm one large conversion? | [Dialog, transport, hints and acceptance checks](diagrams/04-component-implementation/conversion-preview-and-upload.md) · [Decision to retain UUID names](../decisions/2026-12-10-readable-names-require-exclusive-creation.md) · [Compact texture experiment](large-map-supercompression.md) |
 | Which preset, size limits and device warning apply to this map? | [Current strip bounds](../decisions/2026-12-10-expanded-strip-bounds.md) · [Renderer advisory](../decisions/2026-12-10-full-resolution-strip-conversion.md) · [Encoder preflight and worker contract](diagrams/04-component-implementation/conversion-contracts.md#size-preflight-and-encoding) |
 | Which picker conformance findings were fixed and how were they checked? | [WebP conversion architecture audit](2026-12-09-conversion-conformance-audit.md) |
 | Which findings remain from the WebP conversion design review? | [WebP conversion design review](2026-12-09-webp-conversion-design-review.md) |
