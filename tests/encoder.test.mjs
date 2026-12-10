@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import {readFile} from "node:fs/promises";
+import {execFileSync} from "node:child_process";
+import {copyFile, readFile} from "node:fs/promises";
 import {createRequire} from "node:module";
+import {join} from "node:path";
 import {after, before, test} from "node:test";
 import {chromium} from "playwright";
 import {chunk, exifOrientation, webpContainer as webp} from "./texture-fixtures.mjs";
+import {checkStripTexture, prepareStripMap} from "./strip-qualification.mjs";
 
 const root = new URL("../", import.meta.url);
 const bundle = "vendor/basis-universal/";
@@ -20,7 +23,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, {wasmBytes} = {}) {
+async function fixture(t, {wasmBytes, candidateStrips = false} = {}) {
   const page = await browser.newPage();
   t.after(() => page.close());
   const files = [];
@@ -32,7 +35,13 @@ async function fixture(t, {wasmBytes} = {}) {
     const path = url.pathname.slice(prefix.length);
     files.push(path);
     const wasm = path.endsWith(".wasm");
-    const body = wasm && wasmBytes ? wasmBytes : await readFile(new URL(path, root));
+    let body = wasm && wasmBytes ? wasmBytes : await readFile(new URL(path, root));
+    if (candidateStrips && path === "scripts/encoder-worker.js") {
+      // Serve the same worker and integrity-checked binary with a fixture-only build profile.
+      assert.ok(body.includes("stripBounds: null"));
+      body = body.toString().replace("stripBounds: null",
+        "stripBounds: {maxWidth: 11200, maxHeight: 11200, maxPixels: 125440000}");
+    }
     return route.fulfill({contentType: wasm ? "application/wasm" : "text/javascript", body});
   });
   await page.goto(origin);
@@ -114,6 +123,32 @@ for (const preset of ["etc1s", "uastc"]) {
       }
     });
   }
+}
+
+for (const mipmaps of [false, true]) {
+  const mode = mipmaps ? "on" : "off";
+  test(`candidate strips encode 5743 × 2191 with mipmaps ${mode}`, {timeout: 180000}, async t => {
+    const {page, files} = await fixture(t, {candidateStrips: true});
+    const {inspection, reference, url} = await page.evaluate(prepareStripMap, mipmaps);
+    assert.deepEqual([inspection.width, inspection.height, inspection.path, inspection.buildId],
+      [5743, 2191, "uastc-strips", "basis-v2_50-wasm32-48d4e39c"]);
+    assert.equal(files.filter(path => path === bundle + "basis_encoder.wasm").length, 1);
+    assert.equal(reference.length, mipmaps ? 13 : 1);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.evaluate(url => {
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "worker.ktx2";
+      link.click();
+    }, url)]);
+    const path = await download.path();
+    const bytes = await readFile(path);
+    const worst = checkStripTexture(basis, bytes, reference);
+    t.diagnostic(`${bytes.length} bytes, ${reference.length} levels, worst sampled channel error ${worst.toFixed(1)}/255`);
+    if (process.env.KTX2_EVIDENCE_DIR) {
+      await copyFile(path, join(process.env.KTX2_EVIDENCE_DIR, `5743x2191-mips-${mode}.ktx2`));
+    }
+    if (process.env.KTX_CLI) execFileSync(process.env.KTX_CLI, ["validate", "--warnings-as-errors", path]);
+  });
 }
 
 test("worker rejects animation and malformed WebP and reports decode failures", async t => {

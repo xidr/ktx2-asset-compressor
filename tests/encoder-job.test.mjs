@@ -161,6 +161,34 @@ test("the worker refuses stale identity, incompatible options and replaced input
   assert.deepEqual(worker.calls, {init: 1, decode: 0, bitmapClose: 0, close: 1});
 });
 
+test("the strip route enforces its worker profile and rejects ETC1S before decode", async () => {
+  for (const [width, height, path] of [
+    [11201, 1024, "single-pass"], [4096, 3072, "single-pass"], [5743, 2191, "uastc-strips"],
+    [6001, 2100, "unsupported"], [5743, 2201, "unsupported"], [6000, 2200, "unsupported"]
+  ]) {
+    const worker = workerFixture();
+    vm.runInContext(`const loadShipped = loadEncoder;
+      loadEncoder = async () => {
+        const {basis, profile} = await loadShipped();
+        return {basis, profile: {...profile, stripBounds: {maxWidth: 6000, maxHeight: 2200, maxPixels: 13000000}}};
+      }`, worker.context);
+    const {inspection} = await inspect(worker, width, height);
+    assert.equal(inspection.path, path);
+    if (path === "uastc-strips") {
+      const {error} = await encode(worker, inspection);
+      assert.equal(error.stage, "validate");
+      assert.match(error.message, /requires UASTC/);
+    }
+    assert.equal(worker.calls.decode, 0);
+  }
+  const worker = workerFixture();
+  const {inspection} = await inspect(worker, 5743, 2191);
+  const {error} = await encode(worker, inspection, {path: "uastc-strips", preset: "uastc",
+    stripBounds: {maxWidth: 11200, maxHeight: 11200, maxPixels: 125440000}});
+  assert.equal(error.stage, "validate");
+  assert.equal(worker.calls.decode, 0);
+});
+
 test("failed initialization and mismatched decoded dimensions close the job", async () => {
   const failed = workerFixture({failInit: true});
   assert.equal((await inspect(failed, 5, 7)).error.stage, "encode");

@@ -19,7 +19,15 @@ async function loadEncoder() {
 }
 
 function routeImage({width, height}, profile) {
-  if (width * height <= profile.singlePassPixelLimit) return {path: "single-pass", reason: "within-limit"};
+  const pixels = width * height;
+  if (pixels <= profile.singlePassPixelLimit) return {path: "single-pass", reason: "within-limit"};
+  const bounds = profile.stripBounds;
+  if (bounds) {
+    if (width <= bounds.maxWidth && height <= bounds.maxHeight && pixels <= bounds.maxPixels) {
+      return {path: "uastc-strips", reason: "within-strip-bounds"};
+    }
+    return {path: "unsupported", reason: "outside-strip-bounds"};
+  }
   return {path: "unsupported", reason: "above-single-pass-limit"};
 }
 
@@ -111,13 +119,15 @@ function inspectHeader(source) {
   return {...frame, quarterTurn: quarterTurn ?? false};
 }
 
-async function decodePixels(source, {width, height, quarterTurn}) {
+async function decodeSource(source, {width, height, quarterTurn}, path) {
   const bitmap = await createImageBitmap(new Blob([source], {type: "image/webp"}));
+  if (!(bitmap.width === width && bitmap.height === height) &&
+      !(quarterTurn && bitmap.width === height && bitmap.height === width)) {
+    bitmap.close();
+    throw new Error("Decoded WebP dimensions disagree with the inspected frame.");
+  }
+  if (path === "uastc-strips") return bitmap;
   try {
-    if (!(bitmap.width === width && bitmap.height === height) &&
-        !(quarterTurn && bitmap.width === height && bitmap.height === width)) {
-      throw new Error("Decoded WebP dimensions disagree with the inspected frame.");
-    }
     const surface = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = surface.getContext("2d", {colorSpace: "srgb"});
     context.drawImage(bitmap, 0, 0);
@@ -127,11 +137,12 @@ async function decodePixels(source, {width, height, quarterTurn}) {
   }
 }
 
-function encodePixels(basis, {data, width, height}, preset, mipmaps) {
+function encodePixels(basis, {data, width, height}, preset, mipmaps, rawUastc = false) {
   const encoder = new basis.BasisEncoder();
   try {
     encoder.setCreateKTX2File(true);
     encoder.setUASTC(preset === "uastc");
+    if (rawUastc) encoder.setKTX2UASTCSupercompression(false);
     if (preset === "etc1s") encoder.setQualityLevel(128);
     encoder.setSRGBOptions(true);
     encoder.setMipGen(mipmaps);
@@ -188,12 +199,23 @@ self.addEventListener("message", async ({data}) => {
     if (path === "unsupported") throw new Error(`The encoder supports up to ${profile.singlePassPixelLimit.toLocaleString("en-US")} pixels.`);
     const {preset, mipmaps} = data;
     if (!["etc1s", "uastc"].includes(preset) || typeof mipmaps !== "boolean") throw new Error("Invalid encoding options.");
+    if (path === "uastc-strips" && preset !== "uastc") throw new Error("Strip encoding requires UASTC.");
     stage = "decode";
-    const pixels = await decodePixels(source, frame);
-    if (phase !== "encoding") return;
-    stage = "encode";
-    const bytes = encodePixels(basis, pixels, preset, mipmaps);
-    self.postMessage({type, jobId, bytes}, [bytes]);
+    const image = await decodeSource(source, frame, path);
+    try {
+      if (phase !== "encoding") return;
+      stage = "encode";
+      let bytes;
+      if (path === "uastc-strips") {
+        importScripts("encoder-strips.js");
+        bytes = encodeUastcStrips(basis, image, mipmaps);
+      } else {
+        bytes = encodePixels(basis, image, preset, mipmaps);
+      }
+      self.postMessage({type, jobId, bytes}, [bytes]);
+    } finally {
+      image.close?.(); // Strip mode keeps the decoded bitmap until the last band.
+    }
   } catch (error) {
     self.postMessage({type, jobId, error: {stage, message: error.message || String(error)}});
   }
