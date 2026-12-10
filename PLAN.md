@@ -9,3 +9,11 @@ The approved design is at [architecture delivery plan](knowledge%20base/architec
 5. **Live rendering and delivery evidence.** Reload the saved full-size tile in separate Foundry 14.371 GM and player sessions on the designated test world and system. Record deployed revision, GPU texture limits, actual texture dimensions and observed rendering for each role. Publish a qualified range only after these results support it. Record any narrower validated range. Exclude the isolated WASM64 experiment from the shipping profile. Update owning knowledge notes and remove this task plan before delivery.
 
 The planner verifies and commits each approved batch, sends its tested revision to a fresh read-only CLI reviewer, and reports findings before the next batch.
+
+## Approved batch 1 fixes for `9b7ac1e`
+
+- During inspection, validate the lossy VP8 frame tag. Reject hidden keyframes, reserved profiles and first partitions larger than the available payload before encoder initialization. Exercise each case and valid input.
+- Use the first EXIF chunk for orientation when metadata is repeated. Convert an asymmetric WebP with conflicting orientations and verify the dimensions and orientation of the output against the browser.
+- Exercise the build identity check in Chromium with the shipped WASM plus a harmless custom section. Establish that the modified module can load and that the production worker rejects it during inspection.
+
+Assign these fixes to a fresh Difficult CLI builder, rerun targeted checks and the full suite, and have a fresh read-only CLI reviewer inspect the resulting commit before batch 2.
