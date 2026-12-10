@@ -22,7 +22,7 @@ Ruin Square.webp in the tile's native picker
       Upload adapter sends once → body bytes sent → waiting for Foundry.
         No progress or delayed reply → report uncertainty → continue observing this send.
         Definitive rejection or lost/mismatched reply → report → field untouched.
-        Matching success, even late while open → show saved path and KTX2 byte count once.
+        Matching success, even late while open → show saved path and KTX2 size in decimal MB once.
           finishInPicker(context, returnedPath, useField)
             Listing → refresh only while original picker still shows original directory.
             Field → checked + same live picker/form/field → native selection/change.
@@ -96,7 +96,7 @@ The installed `client/helpers/interaction/tooltip-manager.mjs` listens for point
 
 Use the worker’s actual availability reason before submission. Keep it visible beside the select, link it to the select’s accessible description, and expose its hint on a focusable control even when the option/select is disabled. Outside the entire range, give the dimensions and supported limits using the existing translated size message. In a standalone picker the disabled field choice explains the missing field. If the compact profile qualifies, describe its different trade-off using the [compact preset copy](../../large-map-supercompression.md#recommendation).
 
-Start one timer per active target on pointer entry or focus. Cancel on loss of both hover and focus, change of target, Escape, rerender or close. Keep the hint visible while its target or hint is hovered or the control has focus. Escape dismisses it without changing settings or moving focus. A hint must not consume the first click or require focus on a disabled option. Route local Escape before dialog dismissal when a hint is active.
+Start one timer per active target on pointer entry or focus. Cancel on loss of both hover and focus, change of target, Escape, rerender or close. Display the hint as a floating overlay even in a short or scrolled window. Keep the form and controls stationary while the hint opens, stays visible or closes. Keep the hint visible while its target or hint is hovered or the control has focus. Escape dismisses it without changing settings or moving focus. A hint must not consume the first click or require focus on a disabled option. Route local Escape before dialog dismissal when a hint is active.
 
 ## Planner acceptance checks
 

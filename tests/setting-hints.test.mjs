@@ -34,22 +34,50 @@ async function focused(page, selector) {
   assert.ok(await page.locator(selector).evaluate(el => el === el.ownerDocument.activeElement), selector);
 }
 
+function dialogGeometry(page) {
+  return page.locator("dialog, dialog form, dialog [data-setting], dialog :is(button, select, input)")
+    .evaluateAll(elements => elements.map(el => el.getBoundingClientRect().toJSON()));
+}
+
+async function hoverHint(page) {
+  const hint = popup(page);
+  const {x, y, width, height} = await hint.boundingBox();
+  const center = {x: x + width / 2, y: y + height / 2};
+  const delivery = await hint.evaluateHandle(el => {
+    const result = {trusted: false};
+    el.addEventListener("pointermove", event => { result.trusted = event.isTrusted; }, {once: true});
+    return result;
+  });
+  try {
+    await page.mouse.move(center.x, center.y, {steps: 20});
+    assert.ok((await delivery.jsonValue()).trusted, "Tooltip received the pointer move");
+    assert.ok(await hint.evaluate((el, point) =>
+      el.ownerDocument.elementFromPoint(point.x, point.y) === el, center), "Pointer ended on the tooltip");
+  } finally { await delivery.dispose(); }
+}
+
 async function clickMipmapsFromPreset(page, hint) {
   const mipmaps = page.locator(selector("mipmaps"));
   const before = await mipmaps.isChecked();
   await page.addStyleTag({content: ":root { --font-body: monospace; --font-size-14: 18px; --font-size-16: 22px; }"});
   const preset = page.locator(selector("preset"));
   await preset.hover();
+  const geometry = await dialogGeometry(page);
+  const {x, y, width, height} = await mipmaps.boundingBox();
   await delayedHint(page, hint);
+  assert.deepEqual(await dialogGeometry(page), geometry);
   const typography = await popup(page).evaluate(el => {
     const style = el.ownerDocument.defaultView.getComputedStyle(el);
     return [style.fontFamily, style.fontSize, style.lineHeight];
   });
   assert.deepEqual(typography, ["monospace", "18px", "22px"]);
-  await popup(page).hover();
-  await preset.hover();
-  assert.ok(await popup(page).isVisible());
-  const {x, y, width, height} = await mipmaps.boundingBox();
+  assert.ok(await mipmaps.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return el.ownerDocument.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === el;
+  }), "Mipmaps remains directly clickable with the preset hint open");
+  await hoverHint(page);
+  await page.clock.runFor(1000);
+  assert.equal(await popup(page).textContent(), hint);
   // A locator click can retry after interception. Exercise the user's first physical click.
   await page.mouse.click(x + width / 2, y + height / 2);
   assert.equal(await mipmaps.isChecked(), !before);
@@ -78,11 +106,14 @@ for (const locale of ["en", "ru"]) {
       await page.clock.runFor(600);
       await noHint(page);
       await page.locator(field).hover();
+      const geometry = await dialogGeometry(page);
       await delayedHint(page, hint);
+      assert.deepEqual(await dialogGeometry(page), geometry);
       await popup(page).hover();
       await page.clock.runFor(1000);
       assert.equal(await popup(page).textContent(), hint);
       await page.keyboard.press("Escape");
+      assert.deepEqual(await dialogGeometry(page), geometry);
       await focused(page, '[aria-label="Close window"]');
       await accessible(ax, field, strings[name], hint);
       await frameClose.hover();
@@ -119,6 +150,29 @@ for (const locale of ["en", "ru"]) {
     assert.deepEqual(await page.evaluate(() => writes), [{preset: "etc1s", mipmaps: false, useField: true}]);
     await clickMipmapsFromPreset(page, strings.presetHint);
     assert.deepEqual(await page.evaluate(() => writes.map(value => value.mipmaps)), [false, true]);
+  });
+
+  test(`${locale} cramped preset hint stays hoverable and leaves the first Mipmaps click in place`, async t => {
+    const page = await fixture(t, {locale});
+    await page.setViewportSize({width: 360, height: 480});
+    await open(page);
+    await clock(page);
+    await page.locator('[data-setting="preset"]').evaluate(row => {
+      row.ownerDocument.body.style.minHeight = "200vh";
+      row.scrollIntoView({block: "start"});
+    });
+    await clickMipmapsFromPreset(page, strings.presetHint);
+    for (const name of ["mipmaps", "useField"]) {
+      await page.locator(selector(name)).focus();
+      const geometry = await dialogGeometry(page);
+      await delayedHint(page, strings[name + "Hint"]);
+      assert.deepEqual(await dialogGeometry(page), geometry);
+      await page.keyboard.press("Escape");
+      await noHint(page);
+      await focused(page, selector(name));
+      assert.deepEqual(await dialogGeometry(page), geometry);
+    }
+    assert.deepEqual(await page.evaluate(() => writes.map(value => value.mipmaps)), [false]);
   });
 
   for (const unavailable of ["etc1s", "all"]) {
@@ -173,6 +227,7 @@ for (const locale of ["en", "ru"]) {
         await page.locator(field === standalone ? selector("useField") : preset).hover({force: true});
         await delayedHint(page, text);
         await frameClose.hover();
+        await page.clock.runFor(250); // Allow pointer travel if the frame lies between the row and its hint.
         await noHint(page);
         await page.keyboard.press("Tab");
         if (field === standalone && !rejected) await page.keyboard.press("Tab"); // Enabled mipmaps intervenes.
@@ -289,6 +344,8 @@ test("a picker in a detached window owns its descriptions, popup and Escape hand
       row.ownerDocument.body.style.minHeight = "200vh";
       row.scrollIntoView({block: "start"});
     });
+    assert.equal(await child.evaluate(() => document.compatMode), "BackCompat");
+    assert.ok(await child.evaluate(() => document.documentElement.clientHeight > window.innerHeight));
     await clickMipmapsFromPreset(child, presetHint);
     assert.deepEqual(await page.evaluate(() => writes.map(value => value.mipmaps)), [false]);
 
@@ -298,12 +355,18 @@ test("a picker in a detached window owns its descriptions, popup and Escape hand
     await child.keyboard.press("Shift+Tab");
     await focused(child, selector("preset"));
     await child.locator('[data-setting="preset"]').evaluate(row => row.scrollIntoView({block: "start"}));
-    const beforeHintY = (await mipmaps.boundingBox()).y;
+    // Force the hint to use the available vertical gap in this tall document.
+    await child.addStyleTag({content: ".ktx2-setting-tooltip { height: 100vh; }"});
+    const geometry = await dialogGeometry(child);
     await delayedHint(child, presetHint);
-    assert.ok((await mipmaps.boundingBox()).y > beforeHintY);
+    assert.ok(await popup(child).evaluate(el => {
+      const {top, bottom} = el.getBoundingClientRect();
+      return top >= 0 && bottom <= el.ownerDocument.defaultView.innerHeight;
+    }), "The full tooltip box fits inside the detached viewport");
+    assert.deepEqual(await dialogGeometry(child), geometry);
     await child.keyboard.press("Escape");
     await noHint(child);
-    assert.equal((await mipmaps.boundingBox()).y, beforeHintY);
+    assert.deepEqual(await dialogGeometry(child), geometry);
     await focused(child, selector("preset"));
   } finally { await child.close(); }
 });

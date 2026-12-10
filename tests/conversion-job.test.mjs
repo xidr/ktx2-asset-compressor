@@ -210,6 +210,22 @@ async function directPickerJob(t) {
 
 const installedPicker = {skip: !process.env.FOUNDRY_INSTALL && "set FOUNDRY_INSTALL to the 14.371 application directory"};
 
+for (const [locale, expected] of [["en", `Saved ${output} (0.20 MB).`], ["ru", `Сохранён файл ${output} (0,20 МБ).`]]) {
+  test(`confirmed size uses the encoded payload and decimal MB in ${locale}`, async t => {
+    const {page} = await jobFixture(t, {locale, measuredProgress: true});
+    await open(page);
+    await convert(page);
+    await page.waitForFunction(() => window.workerReply);
+    await page.evaluate(() => workerReply(new Uint8Array(196_000)));
+    await page.waitForFunction(() => uploads.length === 1);
+    await page.evaluate(() => uploadProgress(210_000, 210_000));
+    assert.equal(await status(page).textContent(), await page.evaluate(() =>
+      game.i18n.localize("ktx2-asset-compressor.dialog.confirming")));
+    await page.evaluate(async () => { answer("created"); await dialog.submission; });
+    assert.equal(await status(page).textContent(), expected);
+  });
+}
+
 test("the custom root preview fills only its original field after the matching reply", async t => {
   const {page, input} = await jobFixture(t);
   const sourceName = source.split("/").pop();
@@ -252,7 +268,7 @@ test("fromButton replacement keeps B's native selection when A rerenders and its
   await waitForStage(page, "The original field is unavailable.");
   assert.deepEqual(await page.evaluate(() => [picker.field.value, selections, uploads.length]),
     [selected, [selected], 1]);
-  assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes). The original field is unavailable.`);
+  assert.equal(await status(page).textContent(), `Saved ${output} (0.000003 MB). The original field is unavailable.`);
 });
 
 test("fromButton dismissal preserves the owned field and applies the confirmed path exactly once", installedPicker, async t => {
@@ -262,7 +278,7 @@ test("fromButton dismissal preserves the owned field and applies the confirmed p
   await page.waitForFunction(path => picker.field.value === path, output);
   assert.deepEqual(await page.evaluate(() => [picker.field.value, selections, uploads.length]),
     [output, [output], 1]);
-  assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes). The original listing is unavailable.`);
+  assert.equal(await status(page).textContent(), `Saved ${output} (0.000003 MB). The original listing is unavailable.`);
 });
 
 test("a dialog without native upload explains the unavailable action and cannot dispatch from the button or form", async t => {
@@ -309,7 +325,7 @@ test("the picker inspects the captured URL once and Convert sends real KTX2 byte
   assert.equal(result.browses.length, 1);
   assert.equal(result.renders, 1);
   assert.deepEqual(reads, ["http://fixture.test" + source]);
-  assert.equal(await status(page).textContent(), `Saved ${output} (${bytes.length} bytes).`);
+  assert.equal(await status(page).textContent(), `Saved ${output} (${bytes.length / 1_000_000} MB).`);
   assert.equal(await page.getByLabel("Preset").inputValue(), "uastc");
   await page.evaluate(() => fieldA.form.requestSubmit());
   assert.equal(await page.evaluate(() => persisted), output);
@@ -625,7 +641,7 @@ for (const held of ["render", "callback"]) {
     const deadline = performance.now() + 1000;
     const remaining = () => Math.max(1, deadline - performance.now());
     await page.evaluate(() => answer("created"));
-    const saved = `Saved ${output} (3 bytes).`;
+    const saved = `Saved ${output} (0.000003 MB).`;
     const report = held === "render" ? saved : saved + " Could not refresh the listing. Listing failed";
     await page.waitForFunction(({report, output}) => window.releasePicker && fieldA.value === output
       && document.querySelector('[role="status"]').textContent === report, {report, output}, {timeout: remaining()});
@@ -663,7 +679,7 @@ test("upload wins the close race until confirmation, then Close dismisses during
   await page.waitForFunction(() => browses.length === 1);
   await waitForStage(page, "Saved ");
   assert.equal(await page.locator("progress").isHidden(), true);
-  assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes).`);
+  assert.equal(await status(page).textContent(), `Saved ${output} (0.000003 MB).`);
   await page.getByRole("button", {name: "Close", exact: true}).click();
   assert.equal(await page.locator("dialog").count(), 0);
   await page.evaluate(() => releaseListing());
@@ -687,7 +703,7 @@ test("browsing during encoding preserves the request and original field while le
   await page.evaluate(() => answer("created"));
   await waitForStage(page, "The original listing is unavailable.");
   await page.waitForFunction(path => fieldA.value === path, output);
-  assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes). The original listing is unavailable.`);
+  assert.equal(await status(page).textContent(), `Saved ${output} (0.000003 MB). The original listing is unavailable.`);
   assert.deepEqual(await page.evaluate(() => [workerOptions, uploads.map(u => u.destination.path), browses, selections, picker.target]),
     [{preset: "uastc", mipmaps: true}, [output], [], [output], "tokens"]);
 });
@@ -711,7 +727,7 @@ test("dismissing the tile picker before upload confirmation preserves the origin
     uploads.map(upload => upload.destination.path), selections, browses, renders,
     fieldA.value, fieldB.value, files.get(path)
   ], output), [[output], [output], [], 0, output, "other.webp", [11, 22, 33]]);
-  assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes). The original listing is unavailable.`);
+  assert.equal(await status(page).textContent(), `Saved ${output} (0.000003 MB). The original listing is unavailable.`);
 });
 
 for (const scenario of ["unchecked", "standalone", "closed tile", "replaced picker", "listing failure", "selection failure", "dismissed picker"]) {
@@ -747,7 +763,7 @@ for (const scenario of ["unchecked", "standalone", "closed tile", "replaced pick
       "selection failure": " Could not fill the original field. Field refused selection",
       "dismissed picker": " The original listing is unavailable."
     };
-    const report = `Saved ${output} (3 bytes).${expectedMessage[scenario] ?? ""}`;
+    const report = `Saved ${output} (0.000003 MB).${expectedMessage[scenario] ?? ""}`;
     await waitForStage(page, report);
     assert.equal(await status(page).textContent(), report);
     const applied = scenario === "listing failure" || scenario === "dismissed picker";
@@ -852,7 +868,7 @@ for (const outcome of ["confirm", "deny", "dismiss", "lost"]) {
     if (outcome !== "dismiss") {
       await page.waitForFunction(() => document.querySelector("progress").hidden);
       const message = await status(page).textContent();
-      if (outcome === "confirm") assert.equal(message, `Saved ${output} (3 bytes).`);
+      if (outcome === "confirm") assert.equal(message, `Saved ${output} (0.000003 MB).`);
       else if (outcome === "deny") assert.equal(message, "Upload rejected. Permission denied");
       else assert.ok(message.includes(output) && message.includes("Creation unconfirmed"));
     }
@@ -878,7 +894,7 @@ test("confirmed creation reports both stalled picker deadlines and ignores their
     answer("created");
   });
   await page.waitForFunction(path => renders && fieldA.value === path, output);
-  const saved = `Saved ${output} (3 bytes).`;
+  const saved = `Saved ${output} (0.000003 MB).`;
   assert.equal(await status(page).textContent(), saved);
   await page.clock.fastForward(16_000);
   const report = saved + " Could not refresh the listing. Timed out waiting for a response."
@@ -1009,7 +1025,7 @@ for (const scenario of ["same", "rerender", "independent"]) {
       [["data", directory], ["data", directory]]);
     assert.deepEqual(await page.evaluate(() => uploads.map(({destination, bytes}) => [destination.path, bytes])),
       paths.map((path, i) => [path, payloads[i]]));
-    const saved = paths.map((path, i) => `Saved ${path} (${payloads[i].length} bytes).`);
+    const saved = paths.map((path, i) => `Saved ${path} (${payloads[i].length / 1_000_000} MB).`);
     const reports = await page.getByRole("status").allTextContents();
     assert.deepEqual(reports, [saved[0] + (samePicker ? " The original listing is unavailable." : ""), saved[1]]);
     assert.ok(await page.evaluate(() => browses.every(({options}) => options.type === "texture"
@@ -1053,7 +1069,7 @@ for (const transition of ["same directory", "queued close", "closing", "new sour
     const closed = transition === "queued close" || transition === "closing";
     const note = transition === "deadline" ? " Could not refresh the listing. Timed out waiting for a response."
       : refreshed ? "" : " The original listing is unavailable.";
-    assert.equal(await status(page).textContent(), `Saved ${output} (3 bytes).${note}`);
+    assert.equal(await status(page).textContent(), `Saved ${output} (0.000003 MB).${note}`);
     assert.deepEqual(await page.evaluate(() => [picker.result.files, picker.element.isConnected, uploads.length,
       browses.length, selections, fieldA.value, fieldB.value]), [
       refreshed ? [source, plain, output] : [source, plain], !closed, 1, 1, [output], output, "other.webp"
@@ -1071,7 +1087,7 @@ test("silent listing acknowledgement preserves confirmed creation and ignores it
   });
   await page.waitForFunction(() => browses.length === 1);
   await page.clock.fastForward(16_000);
-  const message = `Сохранён файл ${output} (3 байт). Не удалось обновить список файлов. Время ожидания ответа истекло.`;
+  const message = `Сохранён файл ${output} (0,000003 МБ). Не удалось обновить список файлов. Время ожидания ответа истекло.`;
   assert.equal(await status(page).textContent(), message);
   assert.ok(await page.locator("progress").isHidden());
   await page.evaluate(() => dialog.close());
@@ -1190,7 +1206,7 @@ for (const identical of [false, true]) {
     assert.notEqual(hash(writes[0].bytes), hash(writes[1].bytes));
     for (const {index, path, bytes} of writes) {
       assert.equal(path, paths[index]);
-      assert.equal(await status(pages[index]).textContent(), `Saved ${path} (${bytes.length} bytes).`);
+      assert.equal(await status(pages[index]).textContent(), `Saved ${path} (${bytes.length / 1_000_000} MB).`);
       await pages[index].waitForFunction(expected => fieldA.value === expected, path);
       assert.deepEqual(await pages[index].evaluate(() => [uploads.length, selections, fieldA.value, persisted]),
         [1, [path], path, source]);

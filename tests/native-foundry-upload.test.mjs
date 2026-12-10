@@ -150,7 +150,7 @@ test("14.371 tile conversions upload once through the prefixed native endpoint t
     assert.equal(filename, names[i]);
     assert.equal(reply.data.status, "success");
     assert.equal(reply.data.path, path);
-    assert.equal(await result(job).textContent(), `Saved ${path} (${bytes.length} bytes).`);
+    assert.equal(await result(job).textContent(), `Saved ${path} (${bytes.length / 1_000_000} MB).`);
     await job.page.waitForFunction(path => fieldA.value === path && picker.result?.files.includes(path), path);
     assert.equal(await job.page.evaluate(() => fieldA.value), path);
     assert.ok((await job.page.evaluate(() => picker.result.files)).includes(path));
@@ -348,6 +348,6 @@ test("slow native upload advances for over two minutes and confirms the 208.3 Mi
   assert.ok(stages.some(s => s.message.startsWith("Encoding KTX2")));
   assert.ok(stages.some(s => s.message === "Waiting for Foundry to confirm…" && s.field === source));
   assert.ok(stages.every(s => s.message.startsWith("Saved ") || s.field === source));
-  assert.equal(await result(job).textContent(), `Saved ${path} (${size} bytes).`);
+  assert.equal(await result(job).textContent(), `Saved ${path} (${(size / 1_000_000).toFixed(2)} MB).`);
   t.diagnostic(`${size} bytes, ${Math.round((transfer.at(-1).time - transfer[0].time) / 1000)}s advancing, SHA-256 ${sha256}`);
 });

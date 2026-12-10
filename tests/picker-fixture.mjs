@@ -51,13 +51,14 @@ export async function fixture(t, {mode = "details", locale = "en", isGM = true, 
   await page.goto(`${origin}/`);
   const catalog = manifest.languages.find(entry => entry.lang === locale);
   const strings = JSON.parse(await readFile(new URL(catalog.path, root)));
-  await page.evaluate(async ({manifest, mode, strings, isGM, readPath}) => {
+  await page.evaluate(async ({manifest, mode, strings, locale, isGM, readPath}) => {
     const hooks = new Map();
     window.Hooks = {
       once: (name, handler) => hooks.set(name, handler),
       on: (name, handler) => hooks.set(name, handler)
     };
     window.game = {ready: true, user: {isGM, id: "gmA"}, world: {id: "world1"}, i18n: {
+      lang: locale,
       localize(key) { return key.split(".").reduce((o, k) => o[k], strings); },
       format(key, data) {
         const value = key.split(".").reduce((o, k) => o[k], strings);
@@ -170,7 +171,7 @@ export async function fixture(t, {mode = "details", locale = "en", isGM = true, 
     element.querySelectorAll("[data-file]").forEach(row => row.addEventListener("dragstart", () => window.drags++));
     window.render = (app = picker) => hooks.get("renderFilePicker")(app, app.element);
     render();
-  }, {manifest, mode, strings, isGM, readPath});
+  }, {manifest, mode, strings, locale, isGM, readPath});
   for (const path of manifest.styles) await page.addStyleTag({url: "/" + path});
   return page;
 }

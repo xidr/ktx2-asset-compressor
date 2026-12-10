@@ -1,68 +1,118 @@
 let nextHintSet = 0;
 
+// Within the popup's horizontal span, choose the closest gap that shows the most text.
+function verticalPlacement(row, height, blocked, viewportHeight) {
+  let bottom = 0;
+  let best = {top: 0, height: 0, distance: Infinity};
+  for (const box of [...blocked, {top: viewportHeight, bottom: viewportHeight}]) {
+    const space = Math.min(height, box.top - bottom);
+    if (space > 0) {
+      const top = Math.max(bottom, Math.min(row.top, box.top - space));
+      const distance = Math.max(0, top - row.bottom, row.top - top - space);
+      if (space > best.height || (space === best.height && distance < best.distance)) {
+        best = {top, height: space, distance};
+      }
+    }
+    bottom = Math.max(bottom, box.bottom);
+  }
+  return best;
+}
+
 // Each render owns its descriptions, its one delay and a hoverable popup in the dialog's window.
 export function bindSettingHints(form) {
   const document = form.ownerDocument;
   const view = document.defaultView;
-  const content = form.closest(".window-content") ?? form;
   const controller = new view.AbortController();
   const {signal} = controller;
   const id = `ktx2-setting-${++nextHintSet}`;
   const tooltip = document.createElement("div");
   tooltip.className = "ktx2-setting-tooltip";
   tooltip.setAttribute("role", "tooltip");
-  const presetSpace = document.createElement("div");
-  let hovered, focused, active, timer;
+  tooltip.popover = "manual";
+  tooltip.tabIndex = -1; // A scrollable hint stays outside the settings tab order.
+  let hovered, focused, active, visible, timer, gap;
 
   function position() {
-    if (!tooltip.isConnected) return;
-    const rect = active.row.getBoundingClientRect();
+    if (!visible) return;
+    const rect = visible.row.getBoundingClientRect();
+    const viewport = document.compatMode === "BackCompat" ? document.body : document.documentElement;
+    const {clientWidth, clientHeight} = viewport;
+    tooltip.style.maxHeight = "";
     const {width, height} = tooltip.getBoundingClientRect();
-    if (active.control.name === "preset") {
-      // Overlay the file preview when it fits. Otherwise the row makes room below the select.
-      const previewTop = Math.max(0, content.getBoundingClientRect().top, form.getBoundingClientRect().top);
-      tooltip.style.position = rect.top - height >= previewTop ? "absolute" : "static";
-      return;
+    gap = undefined;
+
+    // Beside the row, the pointer can move straight between the setting and its hint.
+    const dialog = form.closest("dialog") ?? form;
+    const bounds = dialog.getBoundingClientRect();
+    let left;
+    let top = Math.max(0, Math.min((rect.top + rect.bottom - height) / 2, clientHeight - height));
+    const aligned = top + height / 2 >= rect.top && top + height / 2 <= rect.bottom;
+    if (aligned && clientWidth - bounds.right >= width) {
+      left = rect.right;
+    } else if (aligned && bounds.left >= width) {
+      left = rect.left - width;
+    } else {
+      left = Math.max(0, Math.min(rect.left, clientWidth - width));
+      // Find visible vertical space between hit targets. Include the frame and footer
+      // so even a long translation leaves controls available for the first click.
+      const blocked = [...dialog.querySelectorAll(".window-header, [data-setting], button, select, input, a[href]")]
+        .flatMap(el => [...el.getClientRects()])
+        .filter(box => box.right > left && box.left < left + width && box.bottom > 0 && box.top < clientHeight)
+        .sort((a, b) => a.top - b.top);
+      const space = verticalPlacement(rect, height, blocked, clientHeight);
+      if (space.height > 0) {
+        top = space.top;
+        tooltip.style.maxHeight = `${space.height}px`;
+        if (space.distance > 0) {
+          gap = {
+            top: Math.min(rect.bottom, top + space.height), bottom: Math.max(rect.top, top),
+            left: Math.min(rect.left, left), right: Math.max(rect.right, left + width)
+          };
+        }
+      }
     }
-    const above = rect.top >= height && view.innerHeight - rect.bottom < height;
-    tooltip.style.top = `${above ? rect.top - height : rect.bottom}px`;
-    tooltip.style.left = `${Math.max(0, Math.min(rect.left, view.innerWidth - width))}px`;
+    tooltip.style.top = `${top}px`;
+    tooltip.style.left = `${left}px`;
   }
 
-  function select(target) {
+  function hide() {
+    visible = gap = undefined;
+    tooltip.remove();
+  }
+
+  // While crossing a gap, retain the readable hint until the next setting's own
+  // delay expires. No invisible hit area sits between the pointer and the controls.
+  function pointerTarget(event) {
+    const crossing = gap && event.clientX >= gap.left && event.clientX <= gap.right
+      && event.clientY >= gap.top && event.clientY <= gap.bottom;
+    select(hovered ?? focused, crossing);
+  }
+
+  function select(target, crossing = false) {
     if (target?.control.disabled && !target.reason?.textContent) target = undefined;
-    if (active === target) return;
+    if (!crossing && visible !== target) hide();
+    if (target && active === target) return;
     view.clearTimeout(timer);
-    // Keep controls under the pointer stationary through the move, press and release.
-    if (tooltip.isConnected && tooltip.style.position === "static") {
-      presetSpace.style.height = `${tooltip.offsetHeight}px`;
-      tooltip.replaceWith(presetSpace);
-    } else {
-      tooltip.remove();
-    }
     active = target;
-    if (!target) return;
+    if (target === visible) return;
+    if (!target) {
+      // A slow pointer can keep crossing empty space as long as it keeps moving.
+      timer = view.setTimeout(hide, 250);
+      return;
+    }
     timer = view.setTimeout(() => {
       if (!target.row.isConnected) return;
+      hide();
+      visible = target;
       tooltip.textContent = target.description;
-      if (target.control.name === "preset") {
-        tooltip.removeAttribute("popover");
-        tooltip.style.cssText = "position: absolute; bottom: 100%; left: 0; width: 100%;";
-        presetSpace.remove();
-        target.row.append(tooltip);
-      } else {
-        tooltip.popover = "manual";
-        tooltip.removeAttribute("style");
-        target.row.append(tooltip);
-        tooltip.showPopover();
-      }
+      target.row.append(tooltip);
+      tooltip.showPopover();
       position();
     }, 1000);
   }
 
   const settings = Array.from(form.querySelectorAll("[data-setting]"), row => {
     const name = row.dataset.setting;
-    if (name === "preset") row.style.position = "relative";
     const control = form.elements[name];
     const label = row.querySelector(`[data-label="${name}"]`);
     const hint = row.querySelector(`[data-label="${name}Hint"]`);
@@ -72,14 +122,14 @@ export function bindSettingHints(form) {
     control.setAttribute("aria-labelledby", label.id);
     if (reason) reason.id = `${id}-${name}-reason`;
     const setting = {row, control, hint, reason, label};
-    row.addEventListener("pointerenter", () => {
+    row.addEventListener("pointerenter", event => {
       hovered = setting;
-      if (!control.disabled || setting.reason?.textContent) select(setting);
+      if (!control.disabled || setting.reason?.textContent) pointerTarget(event);
     }, {signal});
-    row.addEventListener("pointerleave", () => {
+    row.addEventListener("pointerleave", event => {
       if (hovered !== setting) return;
-      hovered = undefined;
-      if (active === setting) select(focused);
+      hovered = event.relatedTarget === tooltip ? visible : undefined;
+      if (active === setting || visible === setting) pointerTarget(event);
     }, {signal});
     row.addEventListener("focusin", () => {
       focused = setting;
@@ -96,20 +146,21 @@ export function bindSettingHints(form) {
 
   // DialogV2 closes on bubbling Escape. A pointer-only hint may have focus outside the dialog.
   document.addEventListener("keydown", event => {
-    if (!active || event.key !== "Escape") return;
+    if ((!active && !visible) || event.key !== "Escape") return;
     const dialog = event.target.closest?.("dialog");
     if (dialog && !dialog.contains(form)) return;
     event.preventDefault();
     event.stopPropagation();
     hovered = focused = undefined;
     select(undefined);
-    presetSpace.remove();
   }, {capture: true, signal});
-  form.addEventListener("pointerleave", () => {
-    presetSpace.remove();
+  document.addEventListener("pointermove", event => {
+    if (gap && visible !== active) pointerTarget(event);
   }, {signal});
   view.addEventListener("resize", position, {signal});
-  document.addEventListener("scroll", position, {capture: true, signal});
+  document.addEventListener("scroll", event => {
+    if (event.target !== tooltip) position();
+  }, {capture: true, signal});
 
   function update(presetReason) {
     for (const setting of settings) {
@@ -141,7 +192,7 @@ export function bindSettingHints(form) {
       if (active === setting) {
         if (disabled && !proxy) {
           select(hovered === setting ? focused : hovered);
-        } else if (tooltip.isConnected) {
+        } else if (visible === setting) {
           tooltip.textContent = setting.description;
           position();
         }
@@ -153,7 +204,6 @@ export function bindSettingHints(form) {
   function destroy() {
     controller.abort();
     select(undefined);
-    presetSpace.remove();
   }
   return {update, destroy};
 }

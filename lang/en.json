@@ -43,7 +43,7 @@
       "rejected": "Upload rejected.",
       "unconfirmed": "Creation unconfirmed. Check {path} in the File Picker.",
       "replyTimeout": "Timed out waiting for a response.",
-      "saved": "Saved {path} ({size} bytes).",
+      "saved": "Saved {path} ({size} MB).",
       "listingUnavailable": "The original listing is unavailable.",
       "listingFailed": "Could not refresh the listing. {reason}",
       "fieldUnavailable": "The original field is unavailable.",

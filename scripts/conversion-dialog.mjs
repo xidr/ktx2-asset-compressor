@@ -312,7 +312,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       signal.throwIfAborted();
       // This synchronous transition and the call that follows are the upload dispatch boundary.
       this.#enter("uploading");
-      const size = bytes.byteLength;
+      const byteLength = bytes.byteLength;
       const pending = this.#upload(bytes, signal);
       bytes = undefined;
       const reply = await pending;
@@ -326,6 +326,11 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
         return;
       }
       savedPath = reply.path;
+      const size = (byteLength / 1_000_000).toLocaleString(game.i18n.lang, {
+        minimumFractionDigits: 2,
+        // Keep sub-0.005 MB payloads visible down to a single byte.
+        maximumFractionDigits: byteLength < 5_000 ? 6 : 2
+      });
       this.#message = format("saved", {path: savedPath, size});
     } catch (error) {
       if (signal.aborted) return;
