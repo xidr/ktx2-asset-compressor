@@ -31,6 +31,16 @@ function routeImage({width, height}, profile) {
   return {path: "unsupported", reason: "above-single-pass-limit"};
 }
 
+function requireSupportedPath({path, reason}, profile) {
+  if (path !== "unsupported") return path;
+  const format = value => value.toLocaleString("en-US");
+  if (reason === "outside-strip-bounds") {
+    const {maxWidth, maxHeight, maxPixels} = profile.stripBounds;
+    throw new Error(`Strip encoding supports up to ${format(maxWidth)} pixels wide, ${format(maxHeight)} pixels high and ${format(maxPixels)} pixels total.`);
+  }
+  throw new Error(`The encoder supports up to ${format(profile.singlePassPixelLimit)} pixels.`);
+}
+
 // Bitmap decoding can apply an EXIF quarter turn to the frame. Only IFD0 orientation
 // is relevant here. Bound every read to this metadata chunk and ignore unusable tags.
 function hasQuarterTurn(view, start, end) {
@@ -116,24 +126,32 @@ function inspectHeader(source) {
     offset = next;
   }
   if (!frame) throw new Error("WebP image chunk is missing.");
-  return {...frame, quarterTurn: quarterTurn ?? false};
+  if (quarterTurn) return {width: frame.height, height: frame.width, quarterTurn: true};
+  return {...frame, quarterTurn: false};
 }
 
-async function decodeSource(source, {width, height, quarterTurn}, path) {
+async function decodeSource(source, {width, height, quarterTurn}, path, profile) {
   const bitmap = await createImageBitmap(new Blob([source], {type: "image/webp"}));
-  if (!(bitmap.width === width && bitmap.height === height) &&
-      !(quarterTurn && bitmap.width === height && bitmap.height === width)) {
-    bitmap.close();
-    throw new Error("Decoded WebP dimensions disagree with the inspected frame.");
-  }
-  if (path === "uastc-strips") return bitmap;
+  let keepBitmap = false;
   try {
+    // Some decoders leave the axes of a quarter-turned frame in raw order.
+    if (!(bitmap.width === width && bitmap.height === height) &&
+        !(quarterTurn && bitmap.width === height && bitmap.height === width)) {
+      throw new Error("Decoded WebP dimensions disagree with the inspected frame.");
+    }
+    if (requireSupportedPath(routeImage(bitmap, profile), profile) !== path) {
+      throw new Error("Decoded WebP encoding path disagrees with inspection.");
+    }
+    if (path === "uastc-strips") {
+      keepBitmap = true; // The strip caller releases it after the last band or on failure.
+      return bitmap;
+    }
     const surface = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = surface.getContext("2d", {colorSpace: "srgb"});
     context.drawImage(bitmap, 0, 0);
     return context.getImageData(0, 0, bitmap.width, bitmap.height);
   } finally {
-    bitmap.close();
+    if (!keepBitmap) bitmap.close();
   }
 }
 
@@ -191,17 +209,17 @@ self.addEventListener("message", async ({data}) => {
     phase = "encoding";
     const {source, basis, profile, inspection} = job;
     const frame = inspectHeader(source);
-    const {path} = routeImage(frame, profile);
+    const route = routeImage(frame, profile);
     if (frame.width !== inspection.width || frame.height !== inspection.height ||
-        path !== inspection.path || path !== data.path || "source" in data) {
+        route.path !== inspection.path || route.path !== data.path || "source" in data) {
       throw new Error("Encode request disagrees with inspection.");
     }
-    if (path === "unsupported") throw new Error(`The encoder supports up to ${profile.singlePassPixelLimit.toLocaleString("en-US")} pixels.`);
+    const path = requireSupportedPath(route, profile);
     const {preset, mipmaps} = data;
     if (!["etc1s", "uastc"].includes(preset) || typeof mipmaps !== "boolean") throw new Error("Invalid encoding options.");
     if (path === "uastc-strips" && preset !== "uastc") throw new Error("Strip encoding requires UASTC.");
     stage = "decode";
-    const image = await decodeSource(source, frame, path);
+    const image = await decodeSource(source, frame, path, profile);
     try {
       if (phase !== "encoding") return;
       stage = "encode";

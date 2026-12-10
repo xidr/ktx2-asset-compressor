@@ -19,7 +19,17 @@ function frame(width, height) {
   return Uint8Array.from(bytes).buffer;
 }
 
-function workerFixture({failInit = false} = {}) {
+function orientedFrame(width, height, ...orientations) {
+  const canvas = Buffer.alloc(10);
+  canvas[0] = 8; // VP8X EXIF flag.
+  canvas.writeUIntLE(width - 1, 4, 3);
+  canvas.writeUIntLE(height - 1, 7, 3);
+  const image = Buffer.from(frame(width, height)).subarray(12);
+  return Uint8Array.from(webpContainer(chunk("VP8X", canvas), image,
+    ...orientations.map(value => exifOrientation(value)))).buffer;
+}
+
+function workerFixture({failInit = false, bitmapSize = [7, 5]} = {}) {
   let receive, reply;
   const calls = {init: 0, decode: 0, bitmapClose: 0, close: 0};
   const context = vm.createContext({
@@ -38,7 +48,7 @@ function workerFixture({failInit = false} = {}) {
     }}),
     async createImageBitmap() {
       calls.decode++;
-      return {width: 7, height: 5, close() { calls.bitmapClose++; }};
+      return {width: bitmapSize[0], height: bitmapSize[1], close() { calls.bitmapClose++; }};
     }
   });
   vm.runInContext(workerScript, context);
@@ -56,6 +66,23 @@ const inspect = (worker, width, height) => worker.send({type: "inspect", jobId: 
 const encode = (worker, {jobId, buildId, path}, options) => worker.send({
   type: "encode", jobId, buildId, path, preset: "etc1s", mipmaps: true, ...options
 });
+
+function stripWorker(bitmapSize) {
+  const worker = workerFixture({bitmapSize});
+  vm.runInContext(`const loadShipped = loadEncoder;
+    loadEncoder = async () => {
+      const {basis, profile} = await loadShipped();
+      return {basis, profile: {...profile, stripBounds: {maxWidth: 6000, maxHeight: 2200, maxPixels: 13000000}}};
+    }`, worker.context);
+  return worker;
+}
+
+function assertStripLimits(error, stage) {
+  assert.equal(error?.stage, stage);
+  assert.match(error.message, /6,000/);
+  assert.match(error.message, /2,200/);
+  assert.match(error.message, /13,000,000 pixels/);
+}
 
 test("malformed, animated and disagreeing headers fail inspection before initialization", async () => {
   const still = Buffer.from(frame(64, 32));
@@ -166,18 +193,16 @@ test("the strip route enforces its worker profile and rejects ETC1S before decod
     [11201, 1024, "single-pass"], [4096, 3072, "single-pass"], [5743, 2191, "uastc-strips"],
     [6001, 2100, "unsupported"], [5743, 2201, "unsupported"], [6000, 2200, "unsupported"]
   ]) {
-    const worker = workerFixture();
-    vm.runInContext(`const loadShipped = loadEncoder;
-      loadEncoder = async () => {
-        const {basis, profile} = await loadShipped();
-        return {basis, profile: {...profile, stripBounds: {maxWidth: 6000, maxHeight: 2200, maxPixels: 13000000}}};
-      }`, worker.context);
+    const worker = stripWorker();
     const {inspection} = await inspect(worker, width, height);
     assert.equal(inspection.path, path);
     if (path === "uastc-strips") {
       const {error} = await encode(worker, inspection);
       assert.equal(error.stage, "validate");
       assert.match(error.message, /requires UASTC/);
+    } else if (path === "unsupported") {
+      assert.equal(inspection.reason, "outside-strip-bounds");
+      assertStripLimits((await encode(worker, inspection, {preset: "uastc"})).error, "validate");
     }
     assert.equal(worker.calls.decode, 0);
   }
@@ -187,6 +212,86 @@ test("the strip route enforces its worker profile and rejects ETC1S before decod
     stripBounds: {maxWidth: 11200, maxHeight: 11200, maxPixels: 125440000}});
   assert.equal(error.stage, "validate");
   assert.equal(worker.calls.decode, 0);
+});
+
+test("a landscape frame rotated outside the strip height limit is rejected before decode", async () => {
+  const worker = stripWorker();
+  const source = orientedFrame(5743, 2191, 6, 1);
+  const {inspection} = await worker.send({type: "inspect", jobId: 1, source});
+  assert.deepEqual([inspection.width, inspection.height, inspection.path, inspection.reason],
+    [2191, 5743, "unsupported", "outside-strip-bounds"]);
+  assertStripLimits((await encode(worker, inspection, {preset: "uastc"})).error, "validate");
+  assert.deepEqual(worker.calls, {init: 1, decode: 0, bitmapClose: 0, close: 1});
+});
+
+async function submitRotatedPortrait(bitmapSize, preset) {
+  const worker = stripWorker(bitmapSize);
+  const strips = [];
+  worker.context.encodeUastcStrips = (basis, image, mipmaps) => {
+    strips.push([image.width, image.height, mipmaps]);
+    return new ArrayBuffer(4);
+  };
+  const source = orientedFrame(2191, 5743, 8, 1);
+  const {inspection} = await worker.send({type: "inspect", jobId: 1, source});
+  assert.deepEqual([inspection.width, inspection.height, inspection.path, inspection.reason],
+    [5743, 2191, "uastc-strips", "within-strip-bounds"]);
+  const result = await encode(worker, inspection, {preset});
+  return {result, strips, calls: worker.calls};
+}
+
+test("a portrait frame rotated into strip bounds encodes when the decoder honors EXIF", async () => {
+  const {result, strips, calls} = await submitRotatedPortrait([5743, 2191], "uastc");
+  assert.equal(result.bytes?.byteLength, 4);
+  assert.deepEqual(strips, [[5743, 2191, true]]);
+  assert.deepEqual(calls, {init: 1, decode: 1, bitmapClose: 1, close: 1});
+});
+
+test("a decoder ignoring EXIF cannot pass its out-of-bounds bitmap to strips", async () => {
+  const {result, strips, calls} = await submitRotatedPortrait([2191, 5743], "uastc");
+  assertStripLimits(result.error, "decode");
+  assert.deepEqual(strips, []);
+  assert.deepEqual(calls, {init: 1, decode: 1, bitmapClose: 1, close: 1});
+});
+
+test("a portrait frame rotated into strip bounds rejects ETC1S before decode", async () => {
+  const {result, strips, calls} = await submitRotatedPortrait([5743, 2191], "etc1s");
+  assert.equal(result.error?.stage, "validate");
+  assert.match(result.error.message, /requires UASTC/);
+  assert.deepEqual(strips, []);
+  assert.deepEqual(calls, {init: 1, decode: 0, bitmapClose: 0, close: 1});
+});
+
+test("a decoder ignoring EXIF can still encode ETC1S at the single-pass limit", async () => {
+  const worker = stripWorker([3072, 4096]);
+  worker.context.OffscreenCanvas = class {
+    getContext() {
+      return {drawImage() {}, getImageData(x, y, width, height) { return {width, height}; }};
+    }
+  };
+  const singlePass = [];
+  worker.context.encodePixels = (basis, image, preset, mipmaps) => {
+    singlePass.push([image.width, image.height, preset, mipmaps]);
+    return new ArrayBuffer(4);
+  };
+  const source = orientedFrame(3072, 4096, 6);
+  const {inspection} = await worker.send({type: "inspect", jobId: 1, source});
+  assert.deepEqual([inspection.width, inspection.height, inspection.path], [4096, 3072, "single-pass"]);
+  const result = await encode(worker, inspection, {preset: "etc1s", mipmaps: false});
+  assert.equal(result.bytes?.byteLength, 4);
+  assert.deepEqual(singlePass, [[3072, 4096, "etc1s", false]]);
+  assert.deepEqual(worker.calls, {init: 1, decode: 1, bitmapClose: 1, close: 1});
+});
+
+test("submission rechecks the first EXIF orientation even within the same single-pass route", async () => {
+  const worker = stripWorker();
+  const source = orientedFrame(3072, 4096, 6);
+  const {inspection} = await worker.send({type: "inspect", jobId: 1, source});
+  assert.deepEqual([inspection.width, inspection.height, inspection.path], [4096, 3072, "single-pass"]);
+  new Uint8Array(source).set(new Uint8Array(orientedFrame(3072, 4096, 1)));
+  const {error} = await encode(worker, inspection);
+  assert.equal(error.stage, "validate");
+  assert.match(error.message, /disagrees with inspection/);
+  assert.deepEqual(worker.calls, {init: 1, decode: 0, bitmapClose: 0, close: 1});
 });
 
 test("failed initialization and mismatched decoded dimensions close the job", async () => {

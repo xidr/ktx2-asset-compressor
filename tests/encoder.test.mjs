@@ -276,10 +276,12 @@ for (const duplicate of [false, true]) {
     const source = duplicate ? webp(still.subarray(12), first, exifOrientation(1)) : single;
     const native = await browserDisplay(page, source);
     if (duplicate) assert.deepEqual(native, await browserDisplay(page, single));
-    const bytes = await page.evaluate(async data => {
-      const encoded = await runEncoder(Uint8Array.from(data).buffer, {preset: "uastc", mipmaps: false});
-      return Array.from(new Uint8Array(encoded));
+    const {inspection, bytes} = await page.evaluate(async data => {
+      const job = await inspectWebP(Uint8Array.from(data).buffer);
+      const encoded = await job.encode({preset: "uastc", mipmaps: false});
+      return {inspection: job.inspection, bytes: Array.from(new Uint8Array(encoded))};
     }, Array.from(source));
+    assert.deepEqual([inspection.width, inspection.height, inspection.path], [32, 64, "single-pass"]);
     const output = inspectKtx2(Uint8Array.from(bytes));
     assert.deepEqual(output.levels, [native.dimensions]);
     assert.equal(output.orientation, "rd");
