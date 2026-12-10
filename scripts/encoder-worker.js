@@ -57,7 +57,7 @@ function inspectHeader(source) {
   const uint24 = offset => view.getUint16(offset, true) + bytes[offset + 2] * 65536;
   let canvasWidth, canvasHeight;
   let frame;
-  let quarterTurn = false;
+  let quarterTurn;
   for (let offset = 12; offset < bytes.length;) {
     if (offset + 8 > bytes.length) throw new Error("Truncated WebP chunk header.");
     const type = tag(offset);
@@ -87,6 +87,13 @@ function inspectHeader(source) {
         if (length < 10 || (bytes[start] & 1) || uint24(start + 3) !== 0x2a019d) {
           throw new Error("Invalid lossy WebP key frame header.");
         }
+        const frameTag = uint24(start);
+        const profile = (frameTag >>> 1) & 7;
+        const showFrame = frameTag & 0x10;
+        const firstPartitionSize = frameTag >>> 5;
+        if (profile > 3 || !showFrame || firstPartitionSize > length - 10) {
+          throw new Error("Invalid lossy WebP frame tag.");
+        }
         width = view.getUint16(start + 6, true) & 0x3fff;
         height = view.getUint16(start + 8, true) & 0x3fff;
       }
@@ -96,11 +103,12 @@ function inspectHeader(source) {
       }
       frame = {width, height};
     }
-    if (type === "EXIF") quarterTurn = hasQuarterTurn(view, start, end);
+    // The WebP container spec permits readers to use only the first EXIF chunk.
+    if (type === "EXIF" && quarterTurn === undefined) quarterTurn = hasQuarterTurn(view, start, end);
     offset = next;
   }
   if (!frame) throw new Error("WebP image chunk is missing.");
-  return {...frame, quarterTurn};
+  return {...frame, quarterTurn: quarterTurn ?? false};
 }
 
 async function decodePixels(source, {width, height, quarterTurn}) {

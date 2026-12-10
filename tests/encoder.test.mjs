@@ -3,6 +3,7 @@ import {readFile} from "node:fs/promises";
 import {createRequire} from "node:module";
 import {after, before, test} from "node:test";
 import {chromium} from "playwright";
+import {chunk, exifOrientation, webpContainer as webp} from "./texture-fixtures.mjs";
 
 const root = new URL("../", import.meta.url);
 const bundle = "vendor/basis-universal/";
@@ -19,7 +20,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, {brokenWasm = false} = {}) {
+async function fixture(t, {wasmBytes} = {}) {
   const page = await browser.newPage();
   t.after(() => page.close());
   const files = [];
@@ -31,7 +32,7 @@ async function fixture(t, {brokenWasm = false} = {}) {
     const path = url.pathname.slice(prefix.length);
     files.push(path);
     const wasm = path.endsWith(".wasm");
-    const body = wasm && brokenWasm ? Buffer.from("invalid wasm") : await readFile(new URL(path, root));
+    const body = wasm && wasmBytes ? wasmBytes : await readFile(new URL(path, root));
     return route.fulfill({contentType: wasm ? "application/wasm" : "text/javascript", body});
   });
   await page.goto(origin);
@@ -115,17 +116,6 @@ for (const preset of ["etc1s", "uastc"]) {
   }
 }
 
-function chunk(tag, data) {
-  const header = Buffer.alloc(8);
-  header.write(tag);
-  header.writeUInt32LE(data.length, 4);
-  return Buffer.concat([header, data, Buffer.alloc(data.length % 2)]);
-}
-
-function webp(...chunks) {
-  return chunk("RIFF", Buffer.concat([Buffer.from("WEBP"), ...chunks]));
-}
-
 test("worker rejects animation and malformed WebP and reports decode failures", async t => {
   const {page, files} = await fixture(t);
   const extended = Buffer.alloc(10);
@@ -162,7 +152,7 @@ test("worker rejects animation and malformed WebP and reports decode failures", 
   largeCanvas.writeUIntLE(4095, 7, 3);
   const largeLossless = Buffer.from([0x2f, 0, 0, 0, 0]);
   largeLossless.writeUInt32LE(4095 + 4095 * 16384, 1);
-  const largeLossy = Buffer.from([0, 0, 0, 0x9d, 1, 0x2a, 0, 16, 0, 16]);
+  const largeLossy = Buffer.from([0x10, 0, 0, 0x9d, 1, 0x2a, 0, 16, 0, 16]);
   const cases = [
     [animation, "validate", /animated/i],
     [webp(chunk("VP8X", largeCanvas)), "validate", /missing/],
@@ -189,7 +179,7 @@ test("worker rejects animation and malformed WebP and reports decode failures", 
 });
 
 test("worker reports an encoder initialization failure", {timeout: 30000}, async t => {
-  const {page} = await fixture(t, {brokenWasm: true});
+  const {page} = await fixture(t, {wasmBytes: Buffer.from("invalid wasm")});
   const result = await page.evaluate(async () => {
     try { await inspectWebP(sourceWebP); }
     catch (error) { return {stage: error.stage, message: error.message}; }
@@ -198,15 +188,31 @@ test("worker reports an encoder initialization failure", {timeout: 30000}, async
   assert.match(result.message, /./);
 });
 
-test("worker matches the browser display orientation for WebP with EXIF", async t => {
-  const {page} = await fixture(t);
-  const still = Buffer.from(await page.evaluate(() => Array.from(new Uint8Array(sourceWebP))));
-  assert.equal(still.toString("ascii", 12, 16), "VP8X");
-  still[20] |= 8;
-  // Little-endian TIFF, IFD0 containing only the orientation value 6 (90 degrees clockwise).
-  const exif = Buffer.from("49492a0008000000010012010300010000000600000000000000", "hex");
-  const rotated = webp(still.subarray(12), chunk("EXIF", Buffer.concat([Buffer.from("457869660000", "hex"), exif])));
-  const native = await page.evaluate(async data => {
+test("inspection rejects a working encoder with a different WASM digest", async t => {
+  const shipped = await readFile(new URL(bundle + "basis_encoder.wasm", root));
+  // Custom section (id 0), six payload bytes: the five-byte name "probe" and no data.
+  const customSection = Buffer.concat([Buffer.from([0, 6, 5]), Buffer.from("probe")]);
+  const {page, files} = await fixture(t, {wasmBytes: Buffer.concat([shipped, customSection])});
+  const wasmPath = bundle + "basis_encoder.wasm";
+  await page.addScriptTag({url: prefix + bundle + "basis_encoder.js"});
+  await page.evaluate(async url => {
+    const response = await fetch(url);
+    const basis = await BASIS({wasmBinary: await response.arrayBuffer()});
+    basis.initializeBasis();
+    new basis.BasisEncoder().delete();
+  }, prefix + wasmPath);
+  assert.equal(files.filter(path => path === wasmPath).length, 1);
+  const failure = await page.evaluate(async () => {
+    try { (await inspectWebP(sourceWebP)).close(); }
+    catch (error) { return {stage: error.stage, message: error.message}; }
+  });
+  assert.equal(files.filter(path => path === wasmPath).length, 2);
+  assert.equal(failure?.stage, "encode");
+  assert.match(failure.message, /fetch|integrity/i);
+});
+
+async function browserDisplay(page, source) {
+  return page.evaluate(async data => {
     const url = URL.createObjectURL(new Blob([Uint8Array.from(data)], {type: "image/webp"}));
     try {
       const image = new Image();
@@ -221,20 +227,34 @@ test("worker matches the browser display orientation for WebP with EXIF", async 
         Array.from(ctx.getImageData(x * canvas.width, y * canvas.height, 1, 1).data));
       return {dimensions: [canvas.width, canvas.height], samples};
     } finally { URL.revokeObjectURL(url); }
-  }, Array.from(rotated));
-  const bytes = await page.evaluate(async data => {
-    const encoded = await runEncoder(Uint8Array.from(data).buffer, {preset: "uastc", mipmaps: false});
-    return Array.from(new Uint8Array(encoded));
-  }, Array.from(rotated));
-  const output = inspectKtx2(Uint8Array.from(bytes));
-  assert.deepEqual(output.levels, [native.dimensions]);
-  assert.equal(output.orientation, "rd");
-  for (const [i, pixel] of output.pixels.entries()) {
-    for (const channel of [0, 1, 2, 3]) {
-      if (native.samples[i][3] || channel === 3) assert.ok(Math.abs(pixel[channel] - native.samples[i][channel]) <= 16);
+  }, Array.from(source));
+}
+
+for (const duplicate of [false, true]) {
+  test(`worker matches the browser display orientation for WebP with ${duplicate ? "conflicting EXIF chunks" : "one EXIF chunk"}`, async t => {
+    const {page} = await fixture(t);
+    const still = Buffer.from(await page.evaluate(() => Array.from(new Uint8Array(sourceWebP))));
+    assert.equal(still.toString("ascii", 12, 16), "VP8X");
+    still[20] |= 8;
+    const first = exifOrientation(6, {prefixed: !duplicate}); // 90 degrees clockwise.
+    const single = webp(still.subarray(12), first);
+    const source = duplicate ? webp(still.subarray(12), first, exifOrientation(1)) : single;
+    const native = await browserDisplay(page, source);
+    if (duplicate) assert.deepEqual(native, await browserDisplay(page, single));
+    const bytes = await page.evaluate(async data => {
+      const encoded = await runEncoder(Uint8Array.from(data).buffer, {preset: "uastc", mipmaps: false});
+      return Array.from(new Uint8Array(encoded));
+    }, Array.from(source));
+    const output = inspectKtx2(Uint8Array.from(bytes));
+    assert.deepEqual(output.levels, [native.dimensions]);
+    assert.equal(output.orientation, "rd");
+    for (const [i, pixel] of output.pixels.entries()) {
+      for (const channel of [0, 1, 2, 3]) {
+        if (native.samples[i][3] || channel === 3) assert.ok(Math.abs(pixel[channel] - native.samples[i][channel]) <= 16);
+      }
     }
-  }
-});
+  });
+}
 
 test("aborting the worker rejects the in-flight encode", async t => {
   const {page, files} = await fixture(t);

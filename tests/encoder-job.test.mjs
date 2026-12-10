@@ -3,6 +3,7 @@ import {readFile} from "node:fs/promises";
 import {test} from "node:test";
 import vm from "node:vm";
 import {inspectWebP} from "../scripts/encoder.mjs";
+import {chunk, exifOrientation, webp, webpContainer} from "./texture-fixtures.mjs";
 
 const workerScript = await readFile(new URL("../scripts/encoder-worker.js", import.meta.url), "utf8");
 
@@ -74,6 +75,40 @@ test("malformed, animated and disagreeing headers fail inspection before initial
     assert.equal(error.stage, "validate");
     assert.match(error.message, reason);
     assert.deepEqual(worker.calls, {init: 0, decode: 0, bitmapClose: 0, close: 1});
+  }
+});
+
+test("lossy VP8 frame tags are checked before encoder initialization", async t => {
+  const tagOffset = 20; // Simple RIFF/WEBP followed by the VP8 chunk header.
+  const tag = webp.readUIntLE(tagOffset, 3);
+  const payloadLength = webp.readUInt32LE(16) - 10;
+  for (const [name, invalidTag] of [
+    ["hidden keyframe", tag & ~0x10],
+    ["reserved profile", (tag & ~0x0e) | (4 << 1)],
+    ["first partition one byte past the payload", ((payloadLength + 1) << 5) | (tag & 0x1f)]
+  ]) {
+    await t.test(name, async () => {
+      const source = Uint8Array.from(webp);
+      Buffer.from(source.buffer).writeUIntLE(invalidTag, tagOffset, 3);
+      const worker = workerFixture();
+      const {error} = await worker.send({type: "inspect", jobId: 1, source: source.buffer});
+      assert.equal(error?.stage, "validate");
+      assert.deepEqual(worker.calls, {init: 0, decode: 0, bitmapClose: 0, close: 1});
+    });
+  }
+  const worker = workerFixture();
+  const {inspection} = await worker.send({type: "inspect", jobId: 1, source: Uint8Array.from(webp).buffer});
+  assert.deepEqual([inspection.width, inspection.height, inspection.path], [4, 4, "single-pass"]);
+  assert.deepEqual(worker.calls, {init: 1, decode: 0, bitmapClose: 0, close: 0});
+});
+
+test("only the first EXIF chunk can authorize swapped bitmap dimensions", () => {
+  const canvas = Buffer.from([8, 0, 0, 0, 4, 0, 0, 6, 0, 0]); // EXIF flag, 5 × 7.
+  const image = Buffer.from(frame(5, 7)).subarray(12);
+  const inspectHeader = vm.runInContext("inspectHeader", workerFixture().context);
+  for (const [first, second] of [[6, 1], [1, 6]]) {
+    const source = webpContainer(chunk("VP8X", canvas), image, exifOrientation(first), exifOrientation(second));
+    assert.equal(inspectHeader(Uint8Array.from(source).buffer).quarterTurn, first === 6);
   }
 });
 
