@@ -16,7 +16,7 @@ function environment(Stock) {
     static upload(...args) {
       if (this !== CONFIG.ux.FilePicker) return CONFIG.ux.FilePicker.upload(...args);
       calls.push({writer: this, args});
-      return {status: "success", path: destination.path};
+      return {status: "success", path: [args[1], args[2].name].filter(Boolean).join("/")};
     }
     static browse() { return {}; }
     async browse() { return this.constructor.browse(); }
@@ -174,6 +174,81 @@ test("a custom picker can authorize one upload at the User Data root", async () 
   assert.deepEqual([source, directory, file.name, await file.arrayBuffer()], ["data", "", root.filename, bytes]);
 });
 
+for (const directory of ["maps", ""]) {
+  test(`custom dispatch permission for ${directory || "the User Data root"} after navigation`, async t => {
+    for (const decision of ["allowed", "revoked", "live only", "unknown", "throws"]) {
+      await t.test(decision, async () => {
+        const {Stock, picker, calls, requests} = environment();
+        const checked = [];
+        let allowed = true;
+        class Custom extends Stock {
+          // A provider can bind its getter to the actual live instance.
+          get canUpload() { return picker.activeSource === "data" ? allowed : true; }
+        }
+        Object.setPrototypeOf(picker, Custom.prototype);
+        CONFIG.ux.FilePicker = Custom;
+        picker.sources.data.target = directory;
+        if (decision !== "live only") {
+          picker.ktx2CanUploadTo = function(source, target) {
+            assert.equal(this, picker);
+            checked.push([source, target]);
+            if (decision === "throws") throw Error("Permission service unavailable");
+            if (decision === "unknown") return undefined;
+            return allowed && source === "data" && target === directory;
+          };
+        }
+        assert.equal(picker.canUpload, true);
+        const create = nativeUploader(picker);
+        assert.equal(create.measured, false);
+        allowed = decision === "allowed";
+        picker.activeSource = "public";
+        picker.sources.public = {target: "tokens"};
+        assert.equal(picker.canUpload, true);
+        const target = {...destination, directory, path: [directory, destination.filename].filter(Boolean).join("/")};
+        const reply = await create(target, bytes);
+        assert.deepEqual(calls.map(({writer, args: [source, target, file]}) => [writer, source, target, file.name]),
+          allowed ? [[Custom, "data", directory, destination.filename]] : []);
+        assert.equal(requests.length, 0);
+        assert.deepEqual(reply, allowed ? {status: "created", path: target.path} : {status: "rejected"});
+        assert.deepEqual(checked, decision === "live only" ? [] : [["data", directory]]);
+        assert.deepEqual([picker.activeSource, picker.target, picker.sources.data.target], ["public", "tokens", directory]);
+      });
+    }
+  });
+}
+
+test("dispatch rejects an unavailable Foundry upload permission even when the picker allows the folder", async t => {
+  for (const decision of ["missing", "unknown", "throws"]) {
+    await t.test(decision, async () => {
+      const {picker, calls, requests} = environment();
+      Object.defineProperty(picker, "canUpload", {value: true});
+      const create = nativeUploader(picker);
+      if (decision === "missing") delete game.user.can;
+      if (decision === "unknown") game.user.can = () => undefined;
+      if (decision === "throws") game.user.can = () => { throw Error("Permission service unavailable"); };
+      const reply = await create(destination, bytes);
+      assert.deepEqual([calls.length, requests.length], [0, 0]);
+      assert.equal(reply.status, "rejected");
+    });
+  }
+});
+
+test("custom dispatch rejects revoked and unavailable live folder permissions in place", async () => {
+  for (const decision of [false, undefined, "throws"]) {
+    const {picker, calls, requests} = environment();
+    let permission = true;
+    Object.defineProperty(picker, "canUpload", {get() {
+      if (permission === "throws") throw Error("Permission service unavailable");
+      return permission;
+    }});
+    assert.equal(picker.canUpload, true);
+    const create = nativeUploader(picker);
+    permission = decision;
+    assert.deepEqual(await create(destination, bytes), {status: "rejected"});
+    assert.deepEqual([calls.length, requests.length, picker.activeSource, picker.target], [0, 0, "data", "maps"]);
+  }
+});
+
 test("installed 14.371 picker uses measured transport and rechecks captured package restrictions after navigation", {
   skip: !process.env.FOUNDRY_INSTALL
 }, async () => {
@@ -183,8 +258,19 @@ test("installed 14.371 picker uses measured transport and rechecks captured pack
     source.replace(/^import .*?;$/gm, "").replace("export default class", "return class"))(class {}, base => base, class {}, []);
   const {picker, requests} = environment(Stock);
   game.world = {id: "current"};
+  const art = {flags: {canUpload: true}};
+  game.modules = new Map([["art", art]]);
+  const directory = "modules/art/maps";
+  const moduleTarget = {...destination, directory, path: directory + "/" + destination.filename};
+  picker.sources.data.target = directory;
+  assert.equal(picker.canUpload, true);
   const create = nativeUploader(picker);
   assert.equal(create.measured, true);
+  art.flags.canUpload = false;
+  assert.deepEqual(await create(moduleTarget, bytes), {status: "rejected"});
+  picker.sources.data.target = "tokens";
+  assert.equal(picker.canUpload, true);
+  assert.deepEqual(await create(moduleTarget, bytes), {status: "rejected"});
   picker.sources.data.target = "";
   const root = {...destination, directory: "", path: destination.filename};
   assert.equal(picker.canUpload, false);
@@ -193,8 +279,13 @@ test("installed 14.371 picker uses measured transport and rechecks captured pack
   picker.sources.public = {target: ""};
   assert.deepEqual(await create(root, bytes), {status: "rejected"});
   assert.deepEqual(await create({...destination, directory: "worlds/other/maps"}, bytes), {status: "rejected"});
-  const pending = create(destination, bytes);
+  assert.equal(requests.length, 0);
+  art.flags.canUpload = true;
+  const pending = create(moduleTarget, bytes);
   assert.equal(requests.length, 1);
+  const form = requests[0].body;
+  assert.deepEqual([form.get("source"), form.get("target"), form.get("upload").name], ["data", directory, destination.filename]);
+  assert.deepEqual([picker.activeSource, picker.target, picker.sources.data.target], ["public", "", ""]);
   requests[0].onerror();
   await pending;
 });

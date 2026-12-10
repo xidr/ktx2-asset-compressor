@@ -689,6 +689,9 @@ test("upload wins the close race until confirmation, then Close dismisses during
 
 test("browsing during encoding preserves the request and original field while leaving the new directory open", async t => {
   const {page} = await jobFixture(t);
+  await page.evaluate(folder => {
+    picker.ktx2CanUploadTo = (source, directory) => source === "data" && directory === folder;
+  }, directory);
   await open(page);
   await page.getByLabel("Preset").selectOption("uastc");
   await convert(page);
@@ -700,13 +703,79 @@ test("browsing during encoding preserves the request and original field while le
     workerReply();
   });
   await page.waitForFunction(() => uploads.length === 1);
+  assert.deepEqual(await page.evaluate(() => [selections, fieldA.value]), [[], source]);
   await page.evaluate(() => answer("created"));
   await waitForStage(page, "The original listing is unavailable.");
   await page.waitForFunction(path => fieldA.value === path, output);
   assert.equal(await status(page).textContent(), `Saved ${output} (0.000003 MB). The original listing is unavailable.`);
-  assert.deepEqual(await page.evaluate(() => [workerOptions, uploads.map(u => u.destination.path), browses, selections, picker.target]),
-    [{preset: "uastc", mipmaps: true}, [output], [], [output], "tokens"]);
+  assert.deepEqual(await page.evaluate(() => [workerOptions, uploads.map(u => u.destination), browses, selections,
+    fieldA.value, fieldB.value, picker.activeSource, picker.target]), [
+    {preset: "uastc", mipmaps: true}, [{source: "data", directory, filename, path: output}], [], [output],
+    output, "other.webp", "data", "tokens"
+  ]);
 });
+
+for (const [kind, navigate, decision] of [
+  ["custom", false, "revoked"], ["custom", true, "revoked"], ["custom", true, "live only"],
+  ["stock", false, "revoked"], ["stock", true, "revoked"], ["stock", true, "allowed"]
+]) {
+  test(`${kind} dispatch permission ${decision} ${navigate ? "after navigation" : "in place"} during encoding`,
+    kind === "stock" ? installedPicker : {}, async t => {
+      const {page} = await jobFixture(t);
+      const posts = [];
+      await page.route("**/upload", async route => {
+        const request = route.request();
+        const form = await new Response(request.postDataBuffer(), {headers: request.headers()}).formData();
+        posts.push([request.resourceType(), form.get("source"), form.get("target"), form.get("upload").name]);
+        await route.fulfill({json: {status: "success", path: output}});
+      });
+      if (kind === "stock") await loadInstalledFilePicker(page, process.env.FOUNDRY_INSTALL);
+      await page.evaluate(({kind, directory, decision}) => {
+        if (kind === "stock") {
+          foundry.utils.getRoute = path => "/" + path;
+          game.data = {files: {storages: ["data", "public"]}};
+          window.CONST = {IMAGE_FILE_EXTENSIONS: {webp: "image/webp"}};
+          const app = new CONFIG.ux.FilePicker({type: "image", allowUpload: true, callback: picker.callback});
+          app.element = picker.element;
+          app.sources.data.target = directory;
+          app.rendered = true;
+          fieldA.picker = window.picker = app;
+        } else {
+          window.folderAllowed = true;
+          const permits = (source, target) => source !== "data" || target !== directory || window.folderAllowed;
+          Object.defineProperty(picker, "canUpload", {get: () => permits(picker.activeSource, picker.target)});
+          if (decision !== "live only") picker.ktx2CanUploadTo = permits;
+          window.sharedUpload = async path => ({status: "success", path});
+        }
+        render();
+      }, {kind, directory, decision});
+      await open(page);
+      await convert(page);
+      await page.waitForFunction(() => window.workerReply);
+      await page.evaluate(async ({kind, navigate, decision}) => {
+        if (kind === "stock") picker.options.allowUpload = decision === "allowed";
+        else window.folderAllowed = false;
+        if (navigate) {
+          picker.activeSource = "public";
+          if (kind === "stock") picker.sources.public.target = "tokens";
+          else picker.target = "tokens";
+          render();
+        }
+        workerReply();
+        await dialog.submission;
+      }, {kind, navigate, decision});
+      const allowed = decision === "allowed";
+      assert.deepEqual(posts, allowed ? [["xhr", "data", directory, filename]] : []);
+      assert.deepEqual(await page.evaluate(() => ({
+        uploads: uploads.map(u => u.destination), browses, selections, field: fieldA.value,
+        other: fieldB.value, source: picker.activeSource, target: picker.target
+      })), {
+        uploads: [], browses: [], selections: allowed ? [output] : [], field: allowed ? output : source,
+        other: "other.webp", source: navigate ? "public" : "data", target: navigate ? "tokens" : directory
+      });
+      assert.match(await status(page).textContent(), allowed ? /^Saved / : /^Upload rejected\./);
+    });
+}
 
 test("dismissing the tile picker before upload confirmation preserves the original field", async t => {
   const {page} = await jobFixture(t);

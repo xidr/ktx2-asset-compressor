@@ -98,6 +98,30 @@ function measuredUpload(url, source, directory, file, progress, {bodySent, signa
   });
 }
 
+function permitsDestination(picker, source, directory, endpoint) {
+  try {
+    if (game.user.can?.("FILES_UPLOAD") !== true || picker.options?.allowUpload === false) return false;
+    if (endpoint && stockEndpoint(picker) !== endpoint) return false;
+    const current = picker.activeSource === source && picker.target === directory;
+    if (current && picker.canUpload !== true) return false;
+    if (!endpoint) {
+      // Only the provider can attest to an off-screen folder. Its live getter
+      // may close over the displayed folder or depend on private instance state.
+      const check = picker.ktx2CanUploadTo;
+      if (typeof check === "function") return check.call(picker, source, directory) === true;
+      return current;
+    }
+    if (current) return true;
+    // The verified stock getters only need the captured source and target.
+    const target = Object.create(picker, {
+      activeSource: {value: source}, source: {value: {target: directory}}
+    });
+    return target.canUpload === true;
+  } catch {
+    return false;
+  }
+}
+
 export function nativeUploader(picker) {
   const captured = picker.constructor;
   const configured = globalThis.CONFIG?.ux?.FilePicker;
@@ -108,19 +132,10 @@ export function nativeUploader(picker) {
   const endpoint = stockEndpoint(picker);
   const upload = captured.upload;
   function createSibling({directory, source, filename}, bytes, progress, observation = {}) {
-    if (!game.user?.isGM || game.user.id !== userId || game.user.can?.("FILES_UPLOAD") === false
-      || source !== "data" || typeof directory !== "string" || picker.options?.allowUpload === false
-      || (picker.activeSource === source && picker.target === directory && !picker.canUpload)
+    if (!game.user?.isGM || game.user.id !== userId || source !== "data" || typeof directory !== "string"
       || picker.constructor !== captured || globalThis.CONFIG?.ux?.FilePicker !== configured
       || captured.upload !== upload || (usesConfiguration && configured.upload !== configuredUpload)) return {status: "rejected"};
-    if (endpoint) {
-      // Re-evaluate the stock permission getters against the captured folder even if
-      // the picker is now browsing a different source. Leave its live state alone.
-      const target = Object.create(picker, {
-        activeSource: {value: source}, source: {value: {target: directory}}
-      });
-      if (stockEndpoint(picker) !== endpoint || !target.canUpload) return {status: "rejected"};
-    }
+    if (!permitsDestination(picker, source, directory, endpoint)) return {status: "rejected"};
     const file = new File([bytes], filename, {type: "image/ktx2"});
     if (endpoint) return measuredUpload(endpoint, source, directory, file, progress, observation);
     // Let the captured public API perform its normal configured-picker delegation.

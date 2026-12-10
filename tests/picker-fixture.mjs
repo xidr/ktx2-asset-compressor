@@ -57,7 +57,7 @@ export async function fixture(t, {mode = "details", locale = "en", isGM = true, 
       once: (name, handler) => hooks.set(name, handler),
       on: (name, handler) => hooks.set(name, handler)
     };
-    window.game = {ready: true, user: {isGM, id: "gmA"}, world: {id: "world1"}, i18n: {
+    window.game = {ready: true, user: {isGM, id: "gmA", can: permission => isGM && permission === "FILES_UPLOAD"}, world: {id: "world1"}, i18n: {
       lang: locale,
       localize(key) { return key.split(".").reduce((o, k) => o[k], strings); },
       format(key, data) {
