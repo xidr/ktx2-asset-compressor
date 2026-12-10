@@ -31,7 +31,7 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 
 ### Accepted extension for large maps
 
-At `6680b41` the shipped workflow below the cap supports both presets. The planned extension keeps both through equality and selects UASTC only for a file within the qualified strip range above that cap. The dialog explains its choice before Convert. [Size decision](../decisions/2026-12-10-original-resolution-encoding.md) · [Qualification and full-size pilot](../architecture/architecture-delivery-plan.md#original-resolution-strip-qualification)
+The shipped WASM32 worker supports both presets through 12,582,912 pixels. The candidate selected UASTC and warned the GM before converting the 11,200-square WebP. In the live pilot, both the GM and player renderers rejected the full-size texture at their 8,192-pixel limit. Strip encoding remains disabled in production. [Size decision](../decisions/2026-12-10-original-resolution-encoding.md) · [Full-size GM and player results](../architecture/architecture-delivery-plan.md#batch-5-live-full-size-tile-2026-12-10)
 
 ## Shipping condition
 
