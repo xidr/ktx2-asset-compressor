@@ -17,3 +17,10 @@ The planner verifies and commits each approved batch, sends its tested revision 
 - Exercise the build identity check in Chromium with the shipped WASM plus a harmless custom section. Establish that the modified module can load and that the production worker rejects it during inspection.
 
 Assign these fixes to a fresh Difficult CLI builder, rerun targeted checks and the full suite, and have a fresh read-only CLI reviewer inspect the resulting commit before batch 2.
+
+## Approved batch 2 routing fixes for `01dc9f6`
+
+- Apply the loaded profile to the EXIF-oriented dimensions during inspection and submission. Confirm that the actual decoded bitmap fits its route before encoding. Cover both directions of a quarter turn with asymmetric strip bounds, including a decoder that leaves the raw axes in place. Preserve single-pass priority and release the bitmap on failure.
+- When a request is outside the profile’s strip bounds, report its applicable width, height and pixel limits. Preserve the single-pass limit message for a build without a strip range.
+
+Assign these fixes to a fresh Difficult CLI builder. Run the routing regressions and full suite, then have a fresh read-only CLI reviewer check the tested commit before batch 3.
