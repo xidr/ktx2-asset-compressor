@@ -32,6 +32,15 @@ The review of `5a1e9e2` found that a displayed override can wait before forwardi
 
 Use a fresh Difficult CLI builder and separate read-only CLI reviewer. Report the tested commit, regression evidence, full tests and review before batch 2.
 
+## Accepted batch 1 cancellation fixes
+
+The review of `bc16e1c` found ordinary Close ineffective during forwarding preparation and the encoded buffer retained until the provider settles. The user accepted both findings.
+
+1. Keep deferred preparation cancellable through the normal dialog Close action until the actual writer takes the file. Closing before handoff must finish promptly with zero writes or field changes, including after a late provider reply. Preserve the existing close behavior once the writer has been called.
+2. Release the encoded buffer on cancellation even if the preparation promise remains pending indefinitely. Verify release with a retained, unresolved provider promise and exercise both sides of the Close/dispatch boundary. Keep permission and writer identity checks at handoff.
+
+Use a fresh Difficult CLI builder and separate CLI reviewer. Run regression checks and the full suite, then report the tested commit and review before batch 2.
+
 ## Separate public-release qualification
 
 Keep raw UASTC the local strip default and Compact selectable per conversion. Before public release compare the two shipped presets on the same representative 12,800 × 12,800 art with mipmaps off and on (1 and 14 levels). Require valid textures, equal blocks and rendered pixels at every mip, preserved alpha and seams, cancellation with zero uploads, and repeatable savings within agreed time and memory budgets. Verify full-size tile rendering after reload in independent GM and player sessions on capable GPUs using a module-manager install.
