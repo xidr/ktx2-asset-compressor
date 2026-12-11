@@ -163,7 +163,7 @@ test("Russian row label and preview resolve through the manifest catalog", async
   await page.getByRole("button", {name: "Преобразовать An Inn.WeBp в KTX2"}).click();
   const dialog = page.getByRole("dialog");
   assert.deepEqual(await previewLabels(page), ["Исходный WebP", readPath, "Выходной KTX2", "maps/An Inn-UUID.ktx2"]);
-  assert.equal(await dialog.getByLabel("Предустановка").inputValue(), "etc1s");
+  assert.equal(await dialog.getByLabel("Предустановка").inputValue(), "");
   assert.equal(await dialog.getByLabel("Мип-карты").isChecked(), true);
 });
 
@@ -189,8 +189,26 @@ for (const mode of ["tiles", "images"]) {
   });
 }
 
-const defaults = {preset: "etc1s", mipmaps: true, useField: true};
-const openOptions = page => page.locator('[data-name="An Inn.WeBp"] button').click();
+const defaults = {preset: "uastc-zstd", mipmaps: true, useField: true};
+async function openOptions(page) {
+  await page.locator('[data-name="An Inn.WeBp"] button').click();
+  await page.locator('dialog [data-action="convert"]:enabled').waitFor();
+}
+async function optionsFixture(t) {
+  const page = await fixture(t);
+  await page.route("**/" + readPath, route => route.fulfill({body: Buffer.from([1])}));
+  await page.evaluate(() => {
+    picker.constructor = {upload() { throw Error("Unexpected upload"); }};
+    window.Worker = class {
+      postMessage({type, jobId}) {
+        if (type !== "inspect") throw Error("Unexpected encode");
+        this.onmessage({data: {type, jobId, inspection: {path: "single-pass", allowedPresets: ["uastc-zstd", "etc1s"]}}});
+      }
+      terminate() {}
+    };
+  });
+  return page;
+}
 const closeOptions = page => page.getByRole("button", {name: "Close", exact: true}).click();
 async function choices(page) {
   return page.getByRole("dialog").locator("form").evaluate(form => ({
@@ -199,24 +217,24 @@ async function choices(page) {
 }
 
 test("edit both presets, close during a pending save, reopen and restore defaults", async t => {
-  const page = await fixture(t);
+  const page = await optionsFixture(t);
   await openOptions(page);
   assert.deepEqual(await choices(page), defaults);
   assert.deepEqual(await previewLabels(page), ["Source WebP", readPath, "Output KTX2", "maps/An Inn-UUID.ktx2"]);
-  assert.deepEqual(await page.locator("dialog option").allTextContents(), ["Smaller file (ETC1S)", "Higher detail (UASTC)"]);
+  assert.deepEqual(await page.locator("dialog option").allTextContents(), ["Compact KTX2 (UASTC + Zstandard)", "Smaller file (ETC1S)"]);
   await page.evaluate(() => {
     const gate = new Promise(resolve => { window.release = resolve; });
     window.beforeWrite = () => gate;
   });
   await page.getByLabel("Mipmaps").uncheck();
-  await page.getByLabel("Preset").selectOption("uastc");
+  await page.getByLabel("Preset").selectOption("etc1s");
   await page.getByLabel("Use it in the current field").uncheck();
   await closeOptions(page);
   await openOptions(page);
   const edits = [
     {...defaults, mipmaps: false},
-    {...defaults, mipmaps: false, preset: "uastc"},
-    {preset: "uastc", mipmaps: false, useField: false}
+    {...defaults, mipmaps: false, preset: "etc1s"},
+    {preset: "etc1s", mipmaps: false, useField: false}
   ];
   assert.deepEqual(await choices(page), edits[2]);
   assert.deepEqual(await page.evaluate(() => writes), edits.slice(0, 1));
@@ -231,12 +249,12 @@ test("edit both presets, close during a pending save, reopen and restore default
 });
 
 test("preferences follow the GM and world and survive a standalone picker", async t => {
-  const page = await fixture(t);
+  const page = await optionsFixture(t);
   await openOptions(page);
   assert.equal(await page.evaluate(() => game.settings.setting.scope), "user");
-  await page.getByLabel("Preset").selectOption("uastc");
+  await page.getByLabel("Preset").selectOption("etc1s");
   await closeOptions(page);
-  for (const [world, gm, preset] of [["world1", "gmB", "etc1s"], ["world2", "gmA", "etc1s"], ["world1", "gmA", "uastc"]]) {
+  for (const [world, gm, preset] of [["world1", "gmB", "uastc-zstd"], ["world2", "gmA", "uastc-zstd"], ["world1", "gmA", "etc1s"]]) {
     await page.evaluate(([world, gm]) => { game.world.id = world; game.user.id = gm; }, [world, gm]);
     await openOptions(page);
     assert.deepEqual(await choices(page), {...defaults, preset});
@@ -250,12 +268,12 @@ test("preferences follow the GM and world and survive a standalone picker", asyn
   await closeOptions(page);
   await page.evaluate(() => { fieldA.picker = picker; });
   await openOptions(page);
-  assert.deepEqual(await choices(page), {...defaults, mipmaps: false, preset: "uastc"});
+  assert.deepEqual(await choices(page), {...defaults, mipmaps: false, preset: "etc1s"});
   assert.equal(await page.evaluate(() => writes.length), 2);
 });
 
 test("a failed preference save reports the failure and later edits still persist", async t => {
-  const page = await fixture(t);
+  const page = await optionsFixture(t);
   await openOptions(page);
   await page.evaluate(() => {
     window.beforeWrite = () => { delete window.beforeWrite; throw Error("Save rejected"); };

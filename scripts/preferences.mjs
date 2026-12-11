@@ -1,6 +1,6 @@
 const MODULE_ID = "ktx2-asset-compressor";
 const KEY = "conversionOptions";
-export const DEFAULT_OPTIONS = Object.freeze({preset: "etc1s", mipmaps: true, useField: true});
+export const DEFAULT_OPTIONS = Object.freeze({preset: "uastc-zstd", mipmaps: true, useField: true});
 
 // A Foundry client session belongs to one user in one world. Share its pending edits across dialogs.
 let pending;
@@ -12,7 +12,9 @@ export function registerPreferences() {
 }
 
 export function readPreferences() {
-  return {...DEFAULT_OPTIONS, ...(pending?.values ?? game.settings.get(MODULE_ID, KEY))};
+  const values = {...DEFAULT_OPTIONS, ...(pending?.values ?? game.settings.get(MODULE_ID, KEY))};
+  if (values.preset !== "etc1s") values.preset = DEFAULT_OPTIONS.preset;
+  return values;
 }
 
 export function savePreferences(changes) {

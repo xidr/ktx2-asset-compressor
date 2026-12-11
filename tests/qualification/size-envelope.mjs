@@ -26,6 +26,7 @@ const local = name => fileURLToPath(new URL(name, import.meta.url));
 await mkdir(evidence, {recursive: true});
 let input, output, written;
 const assets = new Set(["/scripts/encoder.mjs", "/scripts/encoder-worker.js", "/scripts/encoder-strips.js",
+  "/scripts/encoder-ktx2.js", "/vendor/zstd-codec/zstd-codec-binding-wasm.js",
   "/vendor/basis-universal/basis_encoder.js", "/vendor/basis-universal/basis_encoder.wasm"]);
 
 const server = createServer(async (req, res) => {
@@ -79,18 +80,18 @@ async function encode({mipmaps, discard = false}) {
   const timer = setInterval(() => { ticks++; tick(); }, 50);
   try {
     const job = await inspectWebP(source);
-    const bytes = await job.encode({preset: "uastc", mipmaps});
+    const bytes = await job.encode({preset: "uastc-zstd", mipmaps});
     tick();
     const elapsedMs = last - start;
     clearInterval(timer);
     if (!discard) {
       // DevTools omits multipart File contents. Bound each receiver allocation
       // and check the offset at the server before appending the next part.
-      const file = new File([bytes], "raw.ktx2");
+      const file = new File([bytes], "compact.ktx2");
       const chunkSize = 2 * 1024 * 1024;
       for (let offset = 0; offset < file.size; offset += chunkSize) {
         const body = new FormData();
-        body.append("part", file.slice(offset, offset + chunkSize), "raw.part");
+        body.append("part", file.slice(offset, offset + chunkSize), "compact.part");
         const saved = await fetch("/result.ktx2", {method: "POST", headers: {"X-File-Offset": String(offset)}, body});
         if (!saved.ok) throw Error("Saving the unmodified worker result failed");
       }

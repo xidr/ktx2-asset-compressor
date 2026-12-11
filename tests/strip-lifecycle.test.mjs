@@ -47,7 +47,7 @@ async function prepare(t, {phase, bytes, locale, limits, textureLimit} = {}) {
     const probes = {
       inspect: ["if (phase !== \"inspecting\") return;", "true"],
       strips: ["const rows = Math.min(bandHeight, height - y);", "level === levels[0] && y === bandHeight"],
-      assembly: ["output.set(blocks, level.offset", "level === levels.at(-1) && y + bandHeight >= level.height"]
+      assembly: ["onAssemble?.();", "true"]
     };
     const [anchor, condition] = probes[phase];
     const gate = `if (${condition}) {
@@ -159,9 +159,9 @@ for (const locale of ["en", "ru"]) {
     const preview = await page.locator('[data-path="sibling"]').textContent();
     assert.match(preview, /^maps\/candidate-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.ktx2$/);
     await page.locator(convert).click({trial: true});
-    assert.equal(await page.locator('[name="preset"]').inputValue(), "uastc");
+    assert.equal(await page.locator('[name="preset"]').inputValue(), "uastc-zstd");
     assert.equal(await page.locator('[name="preset"] option:checked').textContent(),
-      locale === "en" ? "Higher detail (UASTC)" : "Больше деталей (UASTC)");
+      locale === "en" ? "Compact KTX2 (UASTC + Zstandard)" : "Компактный KTX2 (UASTC + Zstandard)");
     assert.ok(await page.locator('option[value="etc1s"]').isDisabled());
     assert.equal(await page.locator('[data-setting="preset"] [data-reason]').textContent(),
       await page.evaluate(() => game.i18n.localize("ktx2-asset-compressor.dialog.stripWarning")));
@@ -206,7 +206,7 @@ for (const locale of ["en", "ru"]) {
 }
 
 for (const [width, height, locale, limits] of [
-  [12801, 1125, "en"], [1125, 12801, "ru"], [12801, 12800, "en"],
+  [12801, 1024, "en"], [12801, 1125, "en"], [1125, 12801, "ru"], [12801, 12800, "en"],
   [12800, 12800, "ru", {...stripBounds, maxPixels: stripBounds.maxPixels - 1}]
 ]) {
   test(`reject ${width} × ${height} in ${locale} through the picker and a conflicting worker request`, async t => {
@@ -239,7 +239,7 @@ for (const [width, height, locale, limits] of [
       try {
         const {inspection} = await send({type: "inspect", source: Uint8Array.from(bytes).buffer, jobId: 31});
         const reply = await send({type: "encode", jobId: 31, buildId: inspection.buildId, path: "uastc-strips",
-          preset: "uastc", mipmaps: false});
+          preset: "uastc-zstd", mipmaps: false});
         return {inspection, error: reply.error, hasBytes: "bytes" in reply};
       } finally { worker.terminate(); }
     }, Array.from(bytes));

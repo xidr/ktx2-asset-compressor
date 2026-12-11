@@ -20,7 +20,12 @@ with open(path, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_CO
     scheme = 2 if mode == "compact" else 0
     assert fields[:9] == (0, 1, width, height, 0, 0, 1, count, scheme)
     dfd_offset, dfd_size, kvd_offset, kvd_size, sgd_offset, sgd_size = fields[9:]
-    assert (kvd_offset, kvd_size, sgd_offset, sgd_size) == (0, 0, 0, 0)
+    assert (sgd_offset, sgd_size) == (0, 0)
+    if kvd_size:
+        # Whole-image Basis controls retain their original writer metadata.
+        assert mode == "raw" and kvd_offset == dfd_offset + dfd_size and kvd_size % 4 == 0
+    else:
+        assert kvd_offset == 0
     assert dfd_offset == 80 + 24 * count
     dfd = data[dfd_offset:dfd_offset + dfd_size]
     assert dfd[12:16] == bytes((166, 1, 2, 0)) and dfd[31] in (0, 3)
@@ -44,5 +49,5 @@ with open(path, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_CO
         levels.append(dict(width=w, height=h, raw=raw, size=size, sha256=hashlib.sha256(blocks).hexdigest()))
         del blocks
     alignment = 1 if scheme else 16
-    assert end == (dfd_offset + dfd_size + alignment - 1) // alignment * alignment
+    assert end == (dfd_offset + dfd_size + kvd_size + alignment - 1) // alignment * alignment
     print(json.dumps(dict(dfd=dfd.hex(), alpha=dfd[31] == 3, levels=levels)))

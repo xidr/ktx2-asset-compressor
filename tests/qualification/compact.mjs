@@ -26,7 +26,9 @@ async function fileHash(path) {
   return sha.digest("hex");
 }
 const cases = {
-  grid: [5743, 2191, true], alpha: [2191, 5743, true],
+  "limit-off": [4096, 3072, false], "limit-on": [4096, 3072, true],
+  "long-off": [13000, 512, false], "long-on": [13000, 512, true],
+  "odd-off": [5743, 2191, false], grid: [5743, 2191, true], alpha: [2191, 5743, true],
   "crop-off": [5743, 2191, false], "crop-on": [5743, 2191, true],
   "art-off": [12800, 12800, false], "art-on": [12800, 12800, true],
   "control-off": [12800, 12800, false], "control-on": [12800, 12800, true]
@@ -37,22 +39,21 @@ const repeats = Number(process.env.KTX2_REPEATS ?? 2);
 assert.ok(Number.isInteger(repeats) && repeats > 0);
 const ktx = process.env.KTX_CLI || "ktx";
 const foundry = join(process.env.FOUNDRY_INSTALL, "public/scripts");
-const tarball = process.env.ZSTD_TARBALL;
-assert.equal(await fileHash(tarball), "846ead4c1736901a755a6f956820db2687dc84036aae9f9cb5355929e415f540");
-const {stdout: binding} = await run("tar", ["-xOzf", tarball, "package/lib/zstd-codec-binding-wasm.js"], {encoding: "buffer", maxBuffer: 8 << 20});
+const binding = await readFile(join(root, "vendor/zstd-codec/zstd-codec-binding-wasm.js"));
 assert.equal(hash(binding), "762753d10201fa54cd468924bf761583dc661d0ea11c59f722a051ac52653da9");
 const dir = resolve(process.env.KTX2_EVIDENCE_DIR);
 await mkdir(dir, {recursive: true});
 const evidence = await mkdtemp(join(dir, "compact-"));
 console.log("Evidence", evidence);
 const record = (name, data) => writeFile(join(evidence, name + ".json"), JSON.stringify(data, null, 2));
-let input, origin, checkpoint, activeStep, writeRequests = 0;
+let input, origin, checkpoint, activeStep, measureBuffers, writeRequests = 0;
 const output = join(evidence, "worker-result.ktx2");
 const assets = new Map([
-  ...["encoder.mjs", "encoder-worker.js", "encoder-strips.js", "file-picker.mjs", "wait-for-reply.mjs"]
+  ...["encoder.mjs", "encoder-worker.js", "encoder-strips.js", "encoder-ktx2.js", "file-picker.mjs", "wait-for-reply.mjs"]
     .map(name => ["/scripts/" + name, join(root, "scripts", name)]),
   ...["basis_encoder.wasm", "basis_encoder.js"].map(name => [
     "/vendor/basis-universal/" + name, join(root, "vendor/basis-universal", name)]),
+  ["/compact/encoder-ktx2.js", join(root, "scripts/encoder-ktx2.js")],
   ["/compact/encoder.mjs", join(root, "scripts/encoder.mjs")],
   ...["encoder-worker.js", "encoder-strips.js", "transcode-worker.js", "views.mjs"].map(name => [
     "/compact/" + name, local("compact/" + name)]),
@@ -60,13 +61,34 @@ const assets = new Map([
   ["/foundry/libktx.wasm", join(foundry, "ktx2/libktx.wasm")],
   ["/foundry/ktx2-transcoder.js", join(foundry, "workers/ktx2-transcoder.js")]
 ]);
+// The qualification server appends this observer only for single-pass Compact measurements.
+function observeBuffers() {
+  const snapshot = (phase, rawBytes, levels, outputBytes) => self.postMessage({type: "qualification-buffers",
+    sample: {phase, rawBytes, compressedBytes: levels.reduce((n, l) => n + l.compressedLength, 0), outputBytes}});
+  const visit = visitWholeImage;
+  visitWholeImage = (basis, image, mipmaps, levels, consume) => visit(basis, image, mipmaps, levels, (...args) => {
+    consume(...args);
+    if (args[0] === levels.at(-1)) snapshot("last-frame", args[3].byteLength, levels, 0);
+  });
+  const allocate = allocateTexture;
+  allocateTexture = (levels, ...rest) => {
+    const output = allocate(levels, ...rest);
+    snapshot("assembly", 0, levels, output.byteLength);
+    return output;
+  };
+}
 const server = createServer(async (req, res) => {
   try {
     res.setHeader("Cache-Control", "no-store");
     if (req.method !== "GET") { writeRequests++; res.writeHead(405).end(); return; }
     if (req.url === "/") { res.writeHead(200, {"Content-Type": "text/html"}).end("<title>Compact qualification</title>"); return; }
-    if (req.url === "/compact/zstd-codec-binding-wasm.js") { res.writeHead(200, {"Content-Type": "text/javascript"}).end(binding); return; }
-    if (checkpoint && req.url === "/compact/encoder-worker.js") {
+    if (req.url === "/vendor/zstd-codec/zstd-codec-binding-wasm.js") { res.writeHead(200, {"Content-Type": "text/javascript"}).end(binding); return; }
+    if (measureBuffers && req.url === "/scripts/encoder-strips.js") {
+      const writer = await readFile(assets.get(req.url), "utf8");
+      res.writeHead(200, {"Content-Type": "text/javascript"}).end(writer + "\n(" + observeBuffers + ")();");
+      return;
+    }
+    if (checkpoint && ["/scripts/encoder-worker.js", "/scripts/encoder-strips.js"].includes(req.url)) {
       // Only cancellation trials block a worker, using a synchronous request at the exact boundary.
       const probe = `self.qualificationPause = phase => {
         if (phase !== ${JSON.stringify(checkpoint.phase)}) return;
@@ -74,7 +96,9 @@ const server = createServer(async (req, res) => {
         xhr.open("GET", "/checkpoint", false);
         xhr.send();
       };`;
-      res.writeHead(200, {"Content-Type": "text/javascript"}).end(probe + await readFile(assets.get(req.url), "utf8"));
+      res.writeHead(200, {"Content-Type": "text/javascript"}).end(probe + (await readFile(assets.get(req.url), "utf8"))
+        .replace("onAssemble?.();", 'self.qualificationPause("assembly"); onAssemble?.();')
+        .replace("self.postMessage({type, jobId, bytes}", 'self.qualificationPause("transfer"); self.postMessage({type, jobId, bytes}'));
       return;
     }
     if (checkpoint && req.url === "/checkpoint") { checkpoint.arrive(res); return; }
@@ -193,7 +217,11 @@ async function saveViews(label, views) {
 }
 async function measure(name, mode, mipmaps, reference, label) {
   activeStep = label + " encode";
-  const encoder = await inBrowser(page => page.evaluate(runPicker, {mode, mipmaps}), save);
+  const [width, height] = cases[name];
+  measureBuffers = mode === "compact" && (name.startsWith("limit") || name.startsWith("long"));
+  let encoder;
+  try { encoder = await inBrowser(page => page.evaluate(runPicker, {mode, mipmaps}), save); }
+  finally { measureBuffers = false; }
   const size = (await stat(output)).size;
   assert.equal(encoder.result.size, size);
   assert.ok(encoder.result.ticks > 0);
@@ -203,9 +231,18 @@ async function measure(name, mode, mipmaps, reference, label) {
   const validation = JSON.parse(stdout);
   assert.ok(validation.valid);
   assert.deepEqual(validation.messages, []);
-  const [width, height] = cases[name];
-  const checked = await run("python3", [local("compact/check-levels.py"), output, mode, width, height, reference.length]);
-  const blocks = JSON.parse(checked.stdout);
+  let blocks;
+  if (mode !== "etc1s") {
+    const checked = await run("python3", [local("compact/check-levels.py"), output, mode, width, height, reference.length]);
+    blocks = JSON.parse(checked.stdout);
+    if (mode === "compact" && encoder.result.inspection.path === "single-pass") {
+      const [last, assembly] = encoder.result.buffers;
+      const compressedBytes = blocks.levels.reduce((sum, level) => sum + level.size, 0);
+      assert.ok(last.rawBytes >= blocks.levels.reduce((sum, level) => sum + level.raw, 0));
+      assert.deepEqual(last, {phase: "last-frame", rawBytes: last.rawBytes, compressedBytes, outputBytes: 0});
+      assert.deepEqual(assembly, {phase: "assembly", rawBytes: 0, compressedBytes, outputBytes: size});
+    }
+  }
   let controlLandmarks;
   if (mode === "raw" && name.startsWith("control")) {
     // Reuse the qualified source tolerances and independently encoded tiny mip comparisons.
@@ -273,6 +310,16 @@ try {
       const {raw, compact} = pair;
       activeStep = name + " pair " + (i + 1);
       compare(raw, compact);
+      if (raw.encoder.result.inspection.path === "single-pass") {
+        const etc = await measure(name, "etc1s", mipmaps, reference, name + "-" + (i + 1) + "-etc1s");
+        const anchors = etc.rendered.result.levels[0].samples;
+        for (const {x, y, actual, source} of anchors) {
+          if (x === 0 && (y === 0 || y === height - 1)) {
+            assert.ok(actual.every((v, c) => Math.abs(v - source[c]) <= 32));
+          }
+          if (x === (width >> 1) || x === width - 1) assert.ok(Math.abs(actual[3] - source[3]) <= 12);
+        }
+      }
       if (name === "alpha" || name === "grid") {
         assert.equal(compact.blocks.alpha, name === "alpha");
         const anchors = compact.rendered.result.levels[0].samples.filter(p => p.x === 0 || p.x === width - 1);

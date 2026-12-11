@@ -62,10 +62,7 @@ function dialogContent(document, context, sibling, uploadWarning) {
       <dt data-label="sibling"></dt><dd data-path="sibling"></dd>
     </dl>
     <div data-setting="preset"><label><span data-label="preset"></span>
-      <select name="preset">
-        <option value="etc1s" data-label="smaller"></option>
-        <option value="uastc" data-label="detail"></option>
-      </select>
+      <select name="preset"></select>
     </label><span hidden data-label="presetHint"></span><p hidden data-reason aria-live="polite"></p></div>
     <div data-setting="mipmaps"><label><input type="checkbox" name="mipmaps"> <span data-label="mipmaps"></span></label>
       <span hidden data-label="mipmapsHint"></span></div>
@@ -94,8 +91,8 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   #create;
   #controller;
   #job;
-  #stripPreset;
-  #compactAvailable = false;
+  #strips = false;
+  #allowedPresets = [];
   #presetReason = "";
   #hints;
   #stage = "idle";
@@ -128,7 +125,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
 
   #bindOptions() {
     const form = this.element.querySelector("form");
-    this.#configureStripOptions(form);
+    this.#configurePresetOptions(form);
     this.#bindHints(form);
     const {preset, mipmaps, useField, restore} = form.elements;
     const change = changes => {
@@ -138,11 +135,9 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       this.#display();
     };
     preset.addEventListener("change", () => {
-      if (preset.disabled) return;
-      if (this.#stripPreset) {
-        this.#stripPreset = this.#compactAvailable && preset.value === "uastc-zstd" ? "uastc-zstd" : "uastc";
-        this.#display();
-      } else change({preset: preset.value});
+      if (!preset.disabled && this.#allowedPresets.length > 1 && this.#allowedPresets.includes(preset.value)) {
+        change({preset: preset.value});
+      }
     });
     mipmaps.addEventListener("change", () => change({mipmaps: mipmaps.checked}));
     useField.addEventListener("change", () => {
@@ -150,24 +145,23 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     });
     restore.addEventListener("click", () => {
       if (restore.disabled) return;
-      if (this.#stripPreset) this.#stripPreset = "uastc";
       change(DEFAULT_OPTIONS);
     });
     if (this.#stage === "idle" && this.#create) void this.#inspect();
     else this.#display();
   }
 
-  #configureStripOptions(form) {
-    if (!this.#stripPreset) return;
-    const preset = form.elements.preset;
-    preset.querySelector('[value="etc1s"]').disabled = true;
-    if (this.#compactAvailable && !preset.querySelector('[value="uastc-zstd"]')) {
+  #configurePresetOptions(form) {
+    const select = form.elements.preset;
+    select.replaceChildren();
+    const ids = this.#strips ? [...this.#allowedPresets, "etc1s"] : this.#allowedPresets;
+    for (const id of ids) {
       const option = form.ownerDocument.createElement("option");
-      option.value = "uastc-zstd";
-      option.textContent = label("compact");
-      preset.append(option);
+      option.value = id;
+      option.textContent = label(id === "etc1s" ? "smaller" : "compact");
+      option.disabled = !this.#allowedPresets.includes(id);
+      select.append(option);
     }
-    form.querySelector('[data-label="presetHint"]').textContent = label(this.#compactAvailable ? "compactHint" : "rawStripHint");
   }
 
   #bindHints(form) {
@@ -188,7 +182,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   }
 
   get #effectivePreset() {
-    return this.#stripPreset ?? this.#options.preset;
+    return this.#allowedPresets.includes(this.#options.preset) ? this.#options.preset : this.#allowedPresets[0];
   }
 
   #display() {
@@ -252,12 +246,10 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       const {path, reason, width, height, singlePassPixelLimit, stripBounds} = job.inspection;
       if (path === "single-pass" || path === "uastc-strips") {
         this.#job = job;
-        if (path === "uastc-strips") {
-          this.#stripPreset = "uastc";
-          this.#compactAvailable = job.inspection.compactAvailable === true;
-          this.#configureStripOptions(this.element.querySelector("form"));
-          this.#presetReason = label("stripWarning");
-        }
+        this.#allowedPresets = job.inspection.allowedPresets;
+        this.#strips = path === "uastc-strips";
+        this.#configurePresetOptions(this.element.querySelector("form"));
+        if (this.#strips) this.#presetReason = label("stripWarning");
         const limit = rendererTextureLimit();
         if (limit !== undefined && (width > limit || height > limit)) {
           this.#message = format("rendererLimitWarning", {width, height, limit});
@@ -282,6 +274,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   }
 
   #failure(error) {
+    if (["compactStartup", "compactInvalid"].includes(error?.stage)) return label(error.stage);
     const stage = ["validate", "decode"].includes(error?.stage) ? error.stage : this.#stage;
     return format("failed", {stage: label(stage), reason: error?.message || String(error)});
   }
@@ -295,13 +288,13 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     const controller = this.#controller;
     const {signal} = controller;
     let savedPath;
-    this.#enter("encoding", this.#stripPreset ? "preparingStrips" : "encoding");
+    this.#enter("encoding", this.#strips ? "preparingStrips" : "encoding");
     try {
       const onProgress = (loaded, total) => {
-        if (this.#stripPreset && loaded > 0) this.#progress("encoding", loaded, total);
+        if (this.#strips && loaded > 0) this.#progress("encoding", loaded, total);
       };
       const onPhase = phase => {
-        if (this.#stripPreset && this.#stage === "encoding") this.#enter("encoding", phase);
+        if (this.#stage === "encoding") this.#enter("encoding", phase);
       };
       let bytes = await this.#job.encode(options, onProgress, onPhase);
       this.#job = undefined;

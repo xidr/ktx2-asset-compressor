@@ -120,7 +120,7 @@ function inspectKtx2(bytes, {strip = false, corners = false} = {}) {
   try {
     assert.ok(file.isValid());
     assert.ok(file.startTranscoding());
-    assert.equal(file.getKeyValueSize("KTXwriter") > 0, !strip);
+    assert.equal(file.getKeyValueSize("KTXwriter") > 0, Boolean(file.isETC1S()));
     assert.equal(file.getKeyValueSize("\x7f\x7f"), 0, "alignment padding must be outside the metadata");
     const levels = [];
     for (let level = 0; level < file.getLevels(); level++) {
@@ -162,7 +162,7 @@ async function downloadTexture(page, url) {
   return download.path();
 }
 
-for (const preset of ["etc1s", "uastc"]) {
+for (const preset of ["etc1s", "uastc-zstd"]) {
   for (const mipmaps of [false, true]) {
     test(`worker encodes ${preset} with mipmaps ${mipmaps ? "on" : "off"}`, {timeout: 30000}, async t => {
       const {page, files} = await fixture(t);
@@ -174,12 +174,12 @@ for (const preset of ["etc1s", "uastc"]) {
       assert.ok(encoded.detached);
       assert.equal(encoded.mainFactory, "undefined");
       assert.ok(files.includes(bundle + "basis_encoder.wasm"));
-      assert.ok(!files.includes(zstdBinding));
+      assert.equal(files.includes(zstdBinding), preset === "uastc-zstd");
       const bytes = Uint8Array.from(encoded.bytes);
       if (process.env.KTX_CLI) execFileSync(process.env.KTX_CLI, ["validate", "--warnings-as-errors", "-"], {input: bytes});
       const output = inspectKtx2(bytes);
       assert.equal(output.etc1s, preset === "etc1s");
-      assert.equal(output.uastc, preset === "uastc");
+      assert.equal(output.uastc, preset === "uastc-zstd");
       assert.ok(output.srgb && output.alpha);
       assert.equal(output.orientation, "rd");
       assert.deepEqual(output.levels, mipmaps ? [[64,32],[32,16],[16,8],[8,4],[4,2],[2,1],[1,1]] : [[64,32]]);
@@ -202,14 +202,14 @@ for (const mipmaps of [false, true]) {
     assert.deepEqual([inspection.width, inspection.height, inspection.path, inspection.buildId],
       [5743, 2191, "uastc-strips", "basis-v2_50-wasm32-48d4e39c"]);
     assert.equal(files.filter(path => path === bundle + "basis_encoder.wasm").length, 1);
-    assert.ok(!files.includes(zstdBinding));
+    assert.ok(files.includes(zstdBinding));
     assert.equal(reference.length, mipmaps ? 13 : 1);
     const path = await downloadTexture(page, url);
     const bytes = await readFile(path);
     const completed = [0];
     let total = 0;
     for (const [level, {width, height}] of reference.entries()) {
-      total += Number(bytes.readBigUInt64LE(80 + 24 * level + 8)); // KTX2 level index byteLength.
+      total += Number(bytes.readBigUInt64LE(80 + 24 * level + 16)); // Uncompressed UASTC block bytes.
       for (let y = 0; y < height; y += 256) {
         const blockRows = Math.ceil(Math.min(256, height - y) / 4);
         completed.push(completed.at(-1) + 16 * Math.ceil(width / 4) * blockRows);
@@ -241,7 +241,7 @@ test("shipped compact strips encode a Zstandard frame for each mip", {timeout: 1
     window.stripJob = await inspectWebP(await source.arrayBuffer());
     return stripJob.inspection;
   });
-  assert.equal(inspection.compactAvailable, true);
+  assert.deepEqual(inspection.allowedPresets, ["uastc-zstd"]);
   assert.ok(!files.includes(zstdBinding));
   const bytes = Buffer.from(await page.evaluate(async () =>
     Array.from(new Uint8Array(await stripJob.encode({preset: "uastc-zstd", mipmaps: true})))));
@@ -407,7 +407,7 @@ for (const {orientation, order, duplicate, square} of [
     const source = duplicate ? webp(still.subarray(12), first, exifOrientation(1)) : single;
     const {inspection, bytes} = await page.evaluate(async data => {
       const job = await inspectWebP(Uint8Array.from(data).buffer);
-      const encoded = await job.encode({preset: "uastc", mipmaps: false});
+      const encoded = await job.encode({preset: "uastc-zstd", mipmaps: false});
       return {inspection: job.inspection, bytes: Array.from(new Uint8Array(encoded))};
     }, Array.from(source));
     assert.deepEqual([inspection.width, inspection.height, inspection.path], [...dimensions, "single-pass"]);
@@ -451,7 +451,7 @@ test("a one-pixel source can produce a KTX2 larger than its raw pixels", async t
 const rawCorners = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255]];
 const displayedCorners = [rawCorners[2], rawCorners[0], rawCorners[3], rawCorners[1]];
 
-for (const [rawWidth, preset] of [[3072, "etc1s"], [3072, "uastc"], [3073, "uastc"]]) {
+for (const [rawWidth, preset] of [[3072, "etc1s"], [3072, "uastc-zstd"], [3073, "uastc-zstd"]]) {
   const strip = rawWidth === 3073; // A single row in the final displayed band.
   for (const decodeMode of ["native", "ignored", "applied"]) {
     test(`EXIF 6 ${rawWidth} × 4096 with ${decodeMode} decoder encodes displayed ${preset} corners`, {timeout: 180000}, async t => {
@@ -465,7 +465,7 @@ for (const [rawWidth, preset] of [[3072, "etc1s"], [3072, "uastc"], [3073, "uast
       assert.deepEqual(inspection, {
         jobId: 1, width: 4096, height: rawWidth, buildId: "basis-v2_50-wasm32-48d4e39c",
         singlePassPixelLimit: 12582912, stripBounds, path: strip ? "uastc-strips" : "single-pass",
-        reason: strip ? "within-strip-bounds" : "within-limit", compactAvailable: strip
+        reason: strip ? "within-strip-bounds" : "within-limit", allowedPresets: strip ? ["uastc-zstd"] : ["uastc-zstd", "etc1s"]
       });
       assert.equal(decoderInputs.length, 1);
       const [input] = decoderInputs;
@@ -477,7 +477,7 @@ for (const [rawWidth, preset] of [[3072, "etc1s"], [3072, "uastc"], [3073, "uast
       const bytes = await readFile(await downloadTexture(page, url));
       assert.deepEqual([bytes.readUInt32LE(20), bytes.readUInt32LE(24)], [4096, rawWidth]);
       assert.equal(bytes[bytes.readUInt32LE(48) + 12], preset === "etc1s" ? 163 : 166);
-      if (strip) assert.equal(bytes.readUInt32LE(44), 0);
+      assert.equal(bytes.readUInt32LE(44), preset === "etc1s" ? 1 : 2);
       const output = inspectKtx2(bytes, {strip, corners: true});
       assert.deepEqual(output.levels, [[4096, rawWidth]]);
       assert.equal(output.orientation, "rd");
@@ -486,7 +486,7 @@ for (const [rawWidth, preset] of [[3072, "etc1s"], [3072, "uastc"], [3073, "uast
           `transcoded corner ${i}: ${pixel}, expected ${displayedCorners[i]}`);
       }
       assert.equal(files.filter(path => path === bundle + "basis_encoder.wasm").length, 1);
-      assert.ok(!files.includes(zstdBinding));
+      assert.equal(files.includes(zstdBinding), preset === "uastc-zstd");
     });
   }
 }

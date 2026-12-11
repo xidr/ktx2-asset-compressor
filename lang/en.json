@@ -8,12 +8,9 @@
       "source": "Source WebP",
       "sibling": "Output KTX2",
       "preset": "Preset",
-      "presetHint": "Smaller file usually produces a smaller KTX2. Higher detail retains more fine detail and usually takes more space.",
+      "presetHint": "Compact preserves fine detail. Smaller file usually uses less space and can soften detail. Either KTX2 may be larger than the source WebP.",
       "smaller": "Smaller file (ETC1S)",
-      "detail": "Higher detail (UASTC)",
       "compact": "Compact KTX2 (UASTC + Zstandard)",
-      "compactHint": "Compact KTX2 uses lossless compression and is usually smaller than Higher detail at the same image quality. Encoding can take longer and the result may still be larger than the source WebP.",
-      "rawStripHint": "Higher detail stores the UASTC texture without additional compression.",
       "noPresetForSize": "No preset available for this size",
       "mipmaps": "Mipmaps",
       "mipmapsHint": "Adds smaller texture levels for zoomed-out views. They reduce shimmer and increase file size.",
@@ -27,7 +24,7 @@
       "unsupportedFilename": "Foundry cannot preserve this filename during upload. Rename the WebP to remove double quotes, slashes or line breaks.",
       "reading": "Reading WebP",
       "checking": "Checking WebP and encoder",
-      "stripWarning": "This map exceeds the Smaller file (ETC1S) limit. UASTC keeps the original resolution.",
+      "stripWarning": "This map exceeds the Smaller file limit. Compact keeps its original resolution.",
       "rendererLimitWarning": "This image ({width} × {height}) exceeds this device’s texture limit of {limit} pixels per side. You can convert it, but this device cannot display it at full resolution.",
       "aboveSinglePassLimit": "This image ({width} × {height}) exceeds the encoder limit of {singlePassPixelLimit} pixels.",
       "outsideStripBounds": "This image ({width} × {height}) exceeds the strip encoding limits. The maximum width is {maxWidth}, the maximum height is {maxHeight}, and the total must be at most {maxPixels} pixels.",
@@ -58,7 +55,9 @@
       "confirming": "Waiting for Foundry to confirm…",
       "confirmationDelayed": "Confirmation delayed. The file may already be saved.",
       "pickerSilent": "The picker has not reported back for two minutes.",
-      "dismissUpload": "Keep waiting or close this dialog. Closing stops observation and cannot undo the upload."
+      "dismissUpload": "Keep waiting or close this dialog. Closing stops observation and cannot undo the upload.",
+      "compactStartup": "Compact could not start Zstandard. No file was uploaded.",
+      "compactInvalid": "Compact encoding failed verification. No file was uploaded."
     }
   }
 }

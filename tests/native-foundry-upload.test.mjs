@@ -137,7 +137,7 @@ test("14.371 tile conversions upload once through the prefixed native endpoint t
   const jobs = [a, b];
   const names = await Promise.all(jobs.map(preview));
   assert.notEqual(names[0], names[1]);
-  await b.page.getByLabel("Preset").selectOption("uastc");
+  await b.page.getByLabel("Preset").selectOption("etc1s");
   await Promise.all(jobs.map(submit));
   for (const [i, job] of jobs.entries()) {
     await waitForResult(job, /^Saved /);
@@ -294,7 +294,7 @@ async function hashFile(path) {
   return hash.digest("hex");
 }
 
-test("slow native upload advances for over two minutes and confirms the 208.3 MiB encoder output", {
+test("slow native upload advances for over two minutes and confirms the 208.3 MiB raw qualification output", {
   skip: !process.env.FOUNDRY_INSTALL || process.env.KTX2_SLOW_UPLOAD !== "1", timeout: 900_000
 }, async t => {
   const world = await startWorld(t, "foundry");
@@ -303,9 +303,14 @@ test("slow native upload advances for over two minutes and confirms the 208.3 Mi
   // Backpressure on the incoming socket limits actual browser transmission.
   // Forward the original session, multipart boundary and bytes to Foundry.
   world.origin = await listen(t, async (incoming, response) => {
+    // The qualification writer produces the original fixed-size payload even for flat artwork.
     if (incoming.url === "/scripts/encoder-strips.js") {
       response.setHeader("Content-Type", "text/javascript");
-      return response.end(await readFile(new URL("../scripts/encoder-strips.js", import.meta.url)));
+      return response.end(await readFile(new URL("./qualification/compact/encoder-strips.js", import.meta.url)));
+    }
+    if (["/scripts/encoder-ktx2.js", "/vendor/zstd-codec/zstd-codec-binding-wasm.js"].includes(incoming.url)) {
+      response.setHeader("Content-Type", "text/javascript");
+      return response.end(await readFile(new URL(".." + incoming.url, import.meta.url)));
     }
     if (incoming.method !== "POST" || incoming.url !== "/foundry/upload") {
       response.writeHead(404).end();
@@ -345,6 +350,7 @@ test("slow native upload advances for over two minutes and confirms the 208.3 Mi
       constructor(...args) {
         super(...args);
         this.addEventListener("message", ({data}) => {
+          if (data.type === "inspect") window.dimensions = [data.inspection.width, data.inspection.height];
           if (data.type !== "encode" || !data.bytes) return;
           window.payloadSize = data.bytes.byteLength;
           window.payloadHash = crypto.subtle.digest("SHA-256", data.bytes)
@@ -356,7 +362,7 @@ test("slow native upload advances for over two minutes and confirms the 208.3 Mi
   const name = await preview(job);
   await page.waitForFunction(() => !document.querySelector('[data-action="convert"]').disabled, null, {timeout: 60_000});
   assert.equal(await page.locator("[data-upload-warning]").count(), 0);
-  assert.equal(await page.getByLabel("Preset").inputValue(), "uastc");
+  assert.equal(await page.getByLabel("Preset").inputValue(), "uastc-zstd");
   assert.ok(await page.getByLabel("Mipmaps").isChecked());
   const path = directory + "/" + encodeURIComponent(name);
   await page.evaluate(() => {
@@ -393,7 +399,8 @@ test("slow native upload advances for over two minutes and confirms the 208.3 Mi
   assert.ok(posts[0].signedIn);
   assert.equal(posts[0].status, 200);
   const {stages, size, sha256} = evidence;
-  assert.equal((size / 1024 ** 2).toFixed(1), "208.3");
+  assert.deepEqual(await page.evaluate(() => dimensions), [12800, 12800]);
+  assert.equal(size, 218_454_192);
   assert.equal((await stat(join(location, name))).size, size);
   assert.equal(await hashFile(join(location, name)), sha256);
   assert.equal(await hashFile(original), sourceHash);

@@ -144,13 +144,14 @@ test("inspection routes by the initialized profile before decoding any pixels", 
   for (const [width, height, path, reason] of [
     [12801, 960, "single-pass", "within-limit"], [4096, 3072, "single-pass", "within-limit"],
     [5743, 2191, "uastc-strips", "within-strip-bounds"], [12800, 12800, "uastc-strips", "within-strip-bounds"],
+    [13000, 512, "single-pass", "within-limit"], [12801, 1024, "unsupported", "outside-strip-bounds"],
     [12801, 1125, "unsupported", "outside-strip-bounds"], [1125, 12801, "unsupported", "outside-strip-bounds"]
   ]) {
     const worker = workerFixture();
     const {inspection} = await inspect(worker, width, height);
     assert.deepEqual(inspection, {
       jobId: 1, width, height, buildId: "basis-v2_50-wasm32-48d4e39c", stripBounds, singlePassPixelLimit: 12582912,
-      path, reason, compactAvailable: path === "uastc-strips"
+      path, reason, allowedPresets: path === "single-pass" ? ["uastc-zstd", "etc1s"] : path === "uastc-strips" ? ["uastc-zstd"] : []
     });
     if (path === "unsupported") {
       const {error} = await encode(worker, inspection, {preset: "uastc"});
@@ -183,7 +184,7 @@ test("an alternate initialized profile uses its own single-pass ceiling and no s
 
 test("the worker refuses stale identity, incompatible options and replaced input before decode", async () => {
   for (const options of [{jobId: 2}, {buildId: "other"}, {path: "uastc-strips"},
-    {preset: "other"}, {preset: "uastc-zstd", compactAvailable: true}, {mipmaps: 1}, {source: frame(64, 32)}]) {
+    {preset: "other"}, {preset: "uastc"}, {width: 63}, {height: 33}, {mipmaps: 1}, {source: frame(64, 32)}]) {
     const worker = workerFixture();
     const {inspection} = await inspect(worker, 64, 32);
     const {error} = await encode(worker, inspection, options);
@@ -211,7 +212,7 @@ test("the strip route enforces its worker profile and rejects ETC1S before decod
     if (path === "uastc-strips") {
       const {error} = await encode(worker, inspection);
       assert.equal(error.stage, "validate");
-      assert.match(error.message, /requires UASTC/);
+      assert.match(error.message, /Invalid encoding options/);
     } else if (path === "unsupported") {
       assert.equal(inspection.reason, "outside-strip-bounds");
       assertStripLimits((await encode(worker, inspection, {preset: "uastc"})).error, "validate");
@@ -241,7 +242,8 @@ test("a landscape frame rotated outside the strip height limit is rejected befor
 async function submitRotatedPortrait(bitmapSize, preset) {
   const worker = stripWorker(bitmapSize);
   const strips = [];
-  worker.context.encodeUastcStrips = (basis, image, mipmaps) => {
+  worker.context.loadZstd = async () => ({});
+  worker.context.encodeCompact = (basis, image, mipmaps) => {
     strips.push([image.width, image.height, mipmaps]);
     return new ArrayBuffer(4);
   };
@@ -254,14 +256,14 @@ async function submitRotatedPortrait(bitmapSize, preset) {
 }
 
 test("a portrait frame rotated into strip bounds encodes when the decoder honors EXIF", async () => {
-  const {result, strips, calls} = await submitRotatedPortrait([5743, 2191], "uastc");
+  const {result, strips, calls} = await submitRotatedPortrait([5743, 2191], "uastc-zstd");
   assert.equal(result.bytes?.byteLength, 4);
   assert.deepEqual(strips, [[5743, 2191, true]]);
   assert.deepEqual(calls, {init: 1, decode: 1, bitmapClose: 1, close: 1});
 });
 
 test("a decoder ignoring EXIF cannot pass its out-of-bounds bitmap to strips", async () => {
-  const {result, strips, calls} = await submitRotatedPortrait([2191, 5743], "uastc");
+  const {result, strips, calls} = await submitRotatedPortrait([2191, 5743], "uastc-zstd");
   assertStripLimits(result.error, "decode");
   assert.deepEqual(strips, []);
   assert.deepEqual(calls, {init: 1, decode: 1, bitmapClose: 1, close: 1});
@@ -270,7 +272,7 @@ test("a decoder ignoring EXIF cannot pass its out-of-bounds bitmap to strips", a
 test("a portrait frame rotated into strip bounds rejects ETC1S before decode", async () => {
   const {result, strips, calls} = await submitRotatedPortrait([5743, 2191], "etc1s");
   assert.equal(result.error?.stage, "validate");
-  assert.match(result.error.message, /requires UASTC/);
+  assert.match(result.error.message, /Invalid encoding options/);
   assert.deepEqual(strips, []);
   assert.deepEqual(calls, {init: 1, decode: 0, bitmapClose: 0, close: 1});
 });
@@ -282,6 +284,7 @@ test("a decoder ignoring EXIF encodes displayed axes at the single-pass limit", 
       return {setTransform() {}, drawImage() {}, getImageData(x, y, width, height) { return {width, height}; }};
     }
   };
+  worker.context.verifyTexture = () => {};
   const singlePass = [];
   worker.context.encodePixels = (basis, image, preset, mipmaps) => {
     singlePass.push([image.width, image.height, preset, mipmaps]);
@@ -308,7 +311,8 @@ test("submission rechecks the first EXIF orientation even within the same single
   assert.deepEqual(worker.calls, {init: 1, decode: 0, bitmapClose: 0, close: 1});
 });
 
-for (const preset of ["uastc", "uastc-zstd"]) {
+{
+  const preset = "uastc-zstd";
   test(`${preset} strip phases surround decode, startup, first band and final assembly`, async () => {
     const worker = workerFixture({bitmapSize: [5743, 2191]});
     const {context} = worker;
@@ -333,14 +337,15 @@ for (const preset of ["uastc", "uastc-zstd"]) {
       };
       binding.onRuntimeInitialized();
     };
-    // Exercise both production assemblers with one borrowed synthetic block.
+    context.verifyTexture = () => {};
+    // Exercise phase ordering with one borrowed synthetic block.
     // No bitmap pixels, Basis encoding or Zstandard compression are needed.
     vm.runInContext(stripScript, context);
     context.stripLevels = () => [{width: 4, height: 4, length: 16}];
     context.visitUastcBands = (basis, image, levels, progress, consume) => {
       progress(0, 16);
       events.push("consume");
-      consume(levels[0], 0, new ArrayBuffer(80), new Uint8Array(32), new Uint8Array(16).fill(7));
+      consume(levels[0], true, true, new ArrayBuffer(80), new Uint8Array(32), new Uint8Array(16).fill(7));
       progress(16, 16);
     };
     const allocate = context.allocateTexture;
@@ -360,7 +365,7 @@ test("Compact initialization abort reports the failure and releases the bitmap",
   worker.context.Module = binding => binding.onAbort("WASM initialization failed");
   const {inspection} = await inspect(worker, 5743, 2191);
   const {error} = await encode(worker, inspection, {preset: "uastc-zstd"});
-  assert.deepEqual(error, {stage: "encode", message: "WASM initialization failed"});
+  assert.deepEqual(error, {stage: "compactStartup", message: "WASM initialization failed"});
   assert.deepEqual(worker.calls, {init: 1, decode: 1, bitmapClose: 1, close: 1});
 });
 
@@ -418,7 +423,7 @@ test("the job bridge scopes progress and terminal replies to the pending request
         const phases = [];
         const onProgress = phase === "no observer" ? undefined : (...counts) => updates.push(counts);
         const onPhase = phase === "no observer" ? undefined : name => phases.push(name);
-        const encoding = job.encode({preset: "uastc", mipmaps: true}, onProgress, onPhase);
+        const encoding = job.encode({preset: "uastc-zstd", mipmaps: true}, onProgress, onPhase);
         await assert.rejects(job.encode({preset: "etc1s", mipmaps: false}), /already running/);
         worker.reply(inspected);
         worker.reply({type: "encode", jobId: jobId + 1, bytes: new ArrayBuffer(4)});

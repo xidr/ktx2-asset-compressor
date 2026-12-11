@@ -5,6 +5,8 @@ import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import {createRequire} from "node:module";
 
+import {zstdDecompressSync} from "node:zlib";
+
 function sampleBC3(level, width, x, y) {
   const block = 16 * (Math.floor(y / 4) * Math.ceil(width / 4) + Math.floor(x / 4));
   const i = (y % 4) * 4 + x % 4;
@@ -44,7 +46,9 @@ function checkWholeMip(basis, texture, level, width, height, pixels) {
       const size = Number(bytes.readBigUInt64LE(entry + 8));
       return bytes.subarray(offset, offset + size);
     };
-    assert.deepEqual(payload(texture, 80 + level * 24), payload(single, 80), `whole-image UASTC mip ${level}`);
+    const stored = payload(texture, 80 + level * 24);
+    const blocks = texture.readUInt32LE(44) === 2 ? zstdDecompressSync(stored) : stored;
+    assert.deepEqual(blocks, payload(single, 80), `whole-image UASTC mip ${level}`);
   } finally { encoder.delete(); }
 }
 

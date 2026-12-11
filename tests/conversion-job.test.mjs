@@ -103,7 +103,9 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
           workerRequests.push({type, jobId, path, hasSource: source instanceof ArrayBuffer});
           if (type === "inspect") {
             window.inspectReply = (inspection = {path: "single-pass"}) =>
-              this.onmessage({data: {type, jobId, inspection: {jobId, buildId: "fixture", ...inspection}}});
+              this.onmessage({data: {type, jobId, inspection: {jobId, buildId: "fixture",
+                allowedPresets: inspection.path === "single-pass" ? ["uastc-zstd", "etc1s"]
+                  : inspection.path === "uastc-strips" ? ["uastc-zstd"] : [], ...inspection}}});
             if (!window.holdInspection) inspectReply(window.inspectionResult);
             return;
           }
@@ -313,7 +315,7 @@ test("the picker inspects the captured URL once and Convert sends real KTX2 byte
   assert.deepEqual(reads, ["http://fixture.test" + source]);
   assert.deepEqual(await page.evaluate(() => [uploads, selections]), [[], []]);
   assert.equal(await page.locator('dd[data-path="sibling"]').textContent(), "maps/GM Assets/%20/" + filename);
-  await page.getByLabel("Preset").selectOption("uastc");
+  await page.getByLabel("Preset").selectOption("etc1s");
   await page.getByLabel("Mipmaps").uncheck();
   await convert(page);
   await page.evaluate(() => dialog.element.querySelector("form").requestSubmit());
@@ -339,7 +341,7 @@ test("the picker inspects the captured URL once and Convert sends real KTX2 byte
   assert.equal(result.renders, 1);
   assert.deepEqual(reads, ["http://fixture.test" + source]);
   assert.equal(await status(page).textContent(), `Saved ${output} (${bytes.length / 1_000_000} MB).`);
-  assert.equal(await page.getByLabel("Preset").inputValue(), "uastc");
+  assert.equal(await page.getByLabel("Preset").inputValue(), "etc1s");
   await page.evaluate(() => fieldA.form.requestSubmit());
   assert.deepEqual(await page.evaluate(() => [persisted, tileSaves]), [output, 1]);
 });
@@ -359,12 +361,12 @@ for (const [locale, width, height] of [["en", 12801, 960], ["ru", 960, 12801]]) 
     await ready(page);
     assert.equal(await status(page).textContent(), message);
     const preset = page.locator('dialog [name="preset"]');
-    assert.equal(await preset.inputValue(), "etc1s");
-    assert.ok(await preset.locator('option[value="uastc"]').isEnabled());
+    assert.equal(await preset.inputValue(), "uastc-zstd");
+    assert.ok(await preset.locator('option[value="etc1s"]').isEnabled());
     assert.deepEqual(await page.evaluate(() => writes), []);
     await convert(page);
     await page.waitForFunction(() => window.workerReply);
-    assert.deepEqual(await page.evaluate(() => workerOptions), {preset: "etc1s", mipmaps: true});
+    assert.deepEqual(await page.evaluate(() => workerOptions), {preset: "uastc-zstd", mipmaps: true});
   });
 }
 
@@ -407,7 +409,7 @@ for (const locale of ["en", "ru"]) {
     if (locale === "ru") {
       await small();
       await ready(page);
-      await preset.selectOption("uastc");
+      await preset.selectOption("etc1s");
       await close();
     }
 
@@ -422,20 +424,20 @@ for (const locale of ["en", "ru"]) {
     await page.evaluate(inspection => inspectReply(inspection), stripInspection);
     await ready(page);
     assert.equal(await presetReason.textContent(), warning);
-    assert.equal(await preset.inputValue(), "uastc");
+    assert.equal(await preset.inputValue(), "uastc-zstd");
     assert.ok(await etc1s.isDisabled());
-    assert.equal(await preset.locator('[value="uastc-zstd"]').count(), 0);
+    assert.equal(await preset.locator('[value="uastc"]').count(), 0);
     assert.equal(await page.locator('[data-label="presetHint"]').textContent(),
-      await page.evaluate(() => game.i18n.localize("ktx2-asset-compressor.dialog.rawStripHint")));
+      await page.evaluate(() => game.i18n.localize("ktx2-asset-compressor.dialog.presetHint")));
     assert.equal(await page.evaluate(() => writes.length), locale === "en" ? 0 : 1);
     if (locale === "ru") {
       await page.locator('dialog [name="restore"]').click();
-      assert.equal(await preset.inputValue(), "uastc");
+      assert.equal(await preset.inputValue(), "uastc-zstd");
       assert.ok(await etc1s.isDisabled());
-      assert.equal(await page.evaluate(() => writes.at(-1).preset), "etc1s");
+      assert.equal(await page.evaluate(() => writes.at(-1).preset), "uastc-zstd");
     }
     await mipmaps.uncheck();
-    assert.deepEqual(await page.evaluate(() => writes.at(-1)), {preset: "etc1s", mipmaps: false, useField: true});
+    assert.deepEqual(await page.evaluate(() => writes.at(-1)), {preset: "uastc-zstd", mipmaps: false, useField: true});
     await page.evaluate(() => dialog.render());
     assert.equal(await presetReason.textContent(), warning);
     await page.locator("dialog form").evaluate(form => form.requestSubmit());
@@ -445,7 +447,7 @@ for (const locale of ["en", "ru"]) {
     assert.equal(await page.locator("progress").getAttribute("value"), null);
     assert.deepEqual(inspect, {type: "inspect", jobId: encode.jobId, path: undefined, hasSource: true});
     assert.deepEqual(encode, {type: "encode", jobId: inspect.jobId, path: "uastc-strips", hasSource: false});
-    assert.deepEqual(await page.evaluate(() => workerOptions), {preset: "uastc", mipmaps: false});
+    assert.deepEqual(await page.evaluate(() => workerOptions), {preset: "uastc-zstd", mipmaps: false});
     assert.equal(reads.filter(url => url.endsWith(source)).length, 1);
     await close();
     await page.evaluate(() => { workerReply(); window.holdInspection = false; });
@@ -454,8 +456,8 @@ for (const locale of ["en", "ru"]) {
     await ready(page);
     assert.equal(await status(page).textContent(), "");
     assert.ok(await etc1s.isEnabled());
-    assert.ok(await preset.locator('[value="uastc"]').isEnabled());
-    assert.equal(await preset.inputValue(), "etc1s");
+    assert.ok(await preset.locator('[value="uastc-zstd"]').isEnabled());
+    assert.equal(await preset.inputValue(), "uastc-zstd");
     assert.equal(await mipmaps.isChecked(), false);
     await close();
     assert.deepEqual(await page.evaluate(() => [terminated, workerRequests.filter(r => r.type === "inspect").length,
@@ -466,7 +468,7 @@ for (const locale of ["en", "ru"]) {
 for (const locale of ["en", "ru"]) {
   test(`${locale} Compact strip progress follows worker phases and completed bands`, async t => {
     const {page} = await jobFixture(t, {locale});
-    await page.evaluate(inspection => { window.inspectionResult = inspection; }, {...stripInspection, compactAvailable: true});
+    await page.evaluate(inspection => { window.inspectionResult = inspection; }, stripInspection);
     await open(page);
     await ready(page);
     await page.locator('dialog [name="preset"]').selectOption("uastc-zstd");
@@ -504,10 +506,10 @@ for (const locale of ["en", "ru"]) {
   });
 }
 
-for (const [locale, submitted] of [["en", "uastc-zstd"], ["ru", "uastc"]]) {
-  test(`${locale} compact-capable strip dialog dispatches the selected ${submitted} preset for this file only`, async t => {
+for (const locale of ["en", "ru"]) {
+  test(`${locale} compact-capable strip dialog dispatches Compact for this file only`, async t => {
     const {page} = await jobFixture(t, {locale});
-    const restoreDefaults = submitted === "uastc";
+    const restoreDefaults = locale === "ru";
     const preset = page.locator('dialog [name="preset"]');
     const compact = preset.locator('option[value="uastc-zstd"]');
     const close = () => page.locator('dialog [data-action="dismiss"]').click();
@@ -515,44 +517,41 @@ for (const [locale, submitted] of [["en", "uastc-zstd"], ["ru", "uastc"]]) {
 
     await small();
     await ready(page);
-    await preset.selectOption("uastc");
+    await preset.selectOption("etc1s");
     await close();
-    await page.evaluate(inspection => { window.inspectionResult = inspection; }, {...stripInspection, compactAvailable: true});
+    await page.evaluate(inspection => { window.inspectionResult = inspection; }, stripInspection);
     await open(page);
     await ready(page);
-    assert.equal(await preset.inputValue(), "uastc");
+    assert.equal(await preset.inputValue(), "uastc-zstd");
     assert.equal(await compact.textContent(), locale === "en" ? "Compact KTX2 (UASTC + Zstandard)" : "Компактный KTX2 (UASTC + Zstandard)");
-    await preset.selectOption("uastc-zstd");
     await page.locator('dialog [name="mipmaps"]').uncheck();
     await page.evaluate(() => dialog.render());
     assert.equal(await preset.inputValue(), "uastc-zstd");
     assert.equal(await compact.count(), 1);
     assert.ok(await preset.locator('[value="etc1s"]').isDisabled());
     assert.deepEqual(await page.evaluate(() => writes), [
-      {preset: "uastc", mipmaps: true, useField: true},
-      {preset: "uastc", mipmaps: false, useField: true}
+      {preset: "etc1s", mipmaps: true, useField: true},
+      {preset: "etc1s", mipmaps: false, useField: true}
     ]);
 
     if (restoreDefaults) {
       await page.locator('dialog [name="restore"]').click();
-      assert.equal(await preset.inputValue(), "uastc");
+      assert.equal(await preset.inputValue(), "uastc-zstd");
       assert.ok(await preset.locator('[value="etc1s"]').isDisabled());
-      await preset.selectOption("uastc-zstd");
-      await preset.selectOption("uastc");
-    }
+      }
     await convert(page);
     await page.waitForFunction(() => window.workerReply);
-    assert.deepEqual(await page.evaluate(() => workerOptions), {preset: submitted, mipmaps: restoreDefaults});
+    assert.deepEqual(await page.evaluate(() => workerOptions), {preset: "uastc-zstd", mipmaps: restoreDefaults});
     await close();
     await open(page);
     await ready(page);
-    assert.equal(await preset.inputValue(), "uastc");
+    assert.equal(await preset.inputValue(), "uastc-zstd");
     await close();
-    await page.evaluate(() => { window.inspectionResult = {path: "single-pass", compactAvailable: true}; });
+    await page.evaluate(() => { window.inspectionResult = {path: "single-pass"}; });
     await small();
     await ready(page);
-    assert.equal(await preset.inputValue(), restoreDefaults ? "etc1s" : "uastc");
-    assert.equal(await compact.count(), 0);
+    assert.equal(await preset.inputValue(), restoreDefaults ? "uastc-zstd" : "etc1s");
+    assert.equal(await compact.count(), 1);
     assert.equal(await page.evaluate(() => writes.length), restoreDefaults ? 3 : 2);
   });
 }
@@ -569,7 +568,7 @@ test("closing during inspection releases the job and its late reply cannot chang
   await open(page);
   await ready(page);
   await page.evaluate(inspection => lateReply(inspection), stripInspection);
-  assert.equal(await page.getByLabel("Preset").inputValue(), "etc1s");
+  assert.equal(await page.getByLabel("Preset").inputValue(), "uastc-zstd");
   assert.equal(await status(page).textContent(), "");
   await page.evaluate(() => dialog.close());
   assert.equal(reads.length, 2);
@@ -609,9 +608,9 @@ for (const locale of ["en", "ru"]) {
     await page.evaluate(() => { window.inspectionResult = undefined; });
     await page.locator('#picker [data-path="maps/other.webp"] button').click();
     await ready(page);
-    assert.equal(await preset.inputValue(), saved.preset);
+    assert.equal(await preset.inputValue(), locale === "en" ? "etc1s" : "uastc-zstd");
     assert.ok(await preset.locator('[value="etc1s"]').isEnabled());
-    assert.ok(await preset.locator('[value="uastc"]').isEnabled());
+    assert.ok(await preset.locator('[value="uastc-zstd"]').isEnabled());
     assert.equal(await page.locator('dialog [name="mipmaps"]').isChecked(), saved.mipmaps);
     assert.deepEqual(await page.evaluate(() => writes), [saved]);
   });
@@ -706,7 +705,7 @@ test("browsing during encoding preserves the request and original field while le
     picker.constructor.ktx2CanUploadTo = (source, directory) => source === "data" && directory === folder;
   }, directory);
   await open(page);
-  await page.getByLabel("Preset").selectOption("uastc");
+  await page.getByLabel("Preset").selectOption("etc1s");
   await convert(page);
   await page.waitForFunction(() => window.workerReply);
   await page.evaluate(() => {
@@ -723,7 +722,7 @@ test("browsing during encoding preserves the request and original field while le
   assert.equal(await status(page).textContent(), `Saved ${output} (0.000003 MB). The original listing is unavailable.`);
   assert.deepEqual(await page.evaluate(() => [workerOptions, uploads.map(u => u.destination), browses, selections,
     fieldA.value, fieldB.value, picker.activeSource, picker.target]), [
-    {preset: "uastc", mipmaps: true}, [{source: "data", directory, filename, path: output}], [], [output],
+    {preset: "etc1s", mipmaps: true}, [{source: "data", directory, filename, path: output}], [], [output],
     output, "other.webp", "data", "tokens"
   ]);
 });
@@ -1447,6 +1446,23 @@ test("incompatible EXIF 6 decoder result stops the picker dialog before upload o
     persisted, [...files.keys()]]), [[], [], [], source, "other.webp", source, [source, plain]]);
 });
 
+for (const locale of ["en", "ru"]) for (const stage of ["compactStartup", "compactInvalid"]) {
+  test(`${locale} Compact ${stage} ends the submission before upload or field changes`, async t => {
+    const {page} = await jobFixture(t, {locale});
+    await open(page);
+    await ready(page);
+    await convert(page);
+    await page.waitForFunction(() => window.workerUpdate);
+    const reason = await page.evaluate(stage => {
+      workerUpdate({type: "encode", error: {stage, message: "injected"}});
+      return game.i18n.localize("ktx2-asset-compressor.dialog." + stage);
+    }, stage);
+    await waitForStage(page, reason);
+    assert.deepEqual(await page.evaluate(() => [workerRequests.map(r => r.type), uploads, selections, fieldA.value, persisted]),
+      [["inspect", "encode"], [], [], source, source]);
+  });
+}
+
 for (const failure of ["read", "malformed", "animated", "disagreeing", "initialization", "encoder"]) {
   test(`${failure} failure reports the stage with zero uploads`, async t => {
     const bytes = failure === "malformed" ? [1, 2, 3] : failure === "animated"
@@ -1468,7 +1484,7 @@ for (const failure of ["read", "malformed", "animated", "disagreeing", "initiali
       animated: /Validating WebP failed\. Animated WebP/, disagreeing: /Validating WebP failed\..*dimensions disagree/,
       initialization: /Checking WebP and encoder failed\./, encoder: /Encoding KTX2 failed\. Encoder failed/};
     assert.match(await status(page).textContent(), reasons[failure]);
-    assert.equal(await page.getByLabel("Preset").inputValue(), "etc1s");
+    assert.equal(await page.getByLabel("Preset").inputValue(), failure === "encoder" ? "uastc-zstd" : "");
     await attemptBlockedSubmit(page);
     assert.deepEqual(await page.evaluate(([s, p]) => [files.get(s), files.get(p), uploads, fieldA.value], [source, output]),
       [input, [88], [], source]);
@@ -1543,7 +1559,7 @@ for (const identical of [false, true]) {
       await open(page);
       assert.equal(await page.locator('dd[data-path="sibling"]').textContent(), decodeURIComponent(paths[index]));
     }
-    await second.page.getByLabel("Preset").selectOption("uastc");
+    await second.page.getByLabel("Preset").selectOption("etc1s");
     await Promise.all(pages.map(convert));
     await Promise.all(pages.map(page => waitForStage(page, "Saved ")));
     assert.equal(writes.length, 2);

@@ -32,15 +32,15 @@ async function loadZstd() {
 
 function routeImage({width, height}, profile) {
   const pixels = width * height;
-  if (pixels <= profile.singlePassPixelLimit) return {path: "single-pass", reason: "within-limit"};
+  if (pixels <= profile.singlePassPixelLimit) return {allowedPresets: ["uastc-zstd", "etc1s"], path: "single-pass", reason: "within-limit"};
   const bounds = profile.stripBounds;
   if (bounds) {
     if (width <= bounds.maxWidth && height <= bounds.maxHeight && pixels <= bounds.maxPixels) {
-      return {path: "uastc-strips", reason: "within-strip-bounds"};
+      return {allowedPresets: ["uastc-zstd"], path: "uastc-strips", reason: "within-strip-bounds"};
     }
-    return {path: "unsupported", reason: "outside-strip-bounds"};
+    return {allowedPresets: [], path: "unsupported", reason: "outside-strip-bounds"};
   }
-  return {path: "unsupported", reason: "above-single-pass-limit"};
+  return {allowedPresets: [], path: "unsupported", reason: "above-single-pass-limit"};
 }
 
 function requireSupportedPath({path, reason}, profile) {
@@ -224,29 +224,12 @@ async function decodeSource(source, {width, height, orientation, firstExif, dupl
   }
 }
 
-function removeUastcPaddingKey(bytes) {
-  const header = new DataView(bytes);
-  const start = header.getUint32(56, true);
-  const end = start + header.getUint32(60, true);
-  for (let entry = start; entry < end;) {
-    const length = header.getUint32(entry, true);
-    // v2_50 sometimes aligns the first UASTC block with a final 7f 7f 00 00
-    // key/value. Make it ordinary zero mip padding at the same file offset.
-    if (entry + 8 === end && length === 4 && header.getUint32(entry + 4, true) === 0x7f7f) {
-      header.setUint32(60, entry - start, true);
-      new Uint8Array(bytes, entry, 8).fill(0);
-      return;
-    }
-    entry += 4 + Math.ceil(length / 4) * 4;
-  }
-}
-
-function encodePixels(basis, {data, width, height}, preset, mipmaps, rawUastc = false) {
+function encodePixels(basis, {data, width, height}, preset, mipmaps) {
   const encoder = new basis.BasisEncoder();
   try {
     encoder.setCreateKTX2File(true);
     encoder.setUASTC(preset === "uastc");
-    if (rawUastc) encoder.setKTX2UASTCSupercompression(false);
+    if (preset === "uastc") encoder.setKTX2UASTCSupercompression(false);
     if (preset === "etc1s") encoder.setQualityLevel(128);
     encoder.setSRGBOptions(true);
     encoder.setMipGen(mipmaps);
@@ -259,7 +242,6 @@ function encodePixels(basis, {data, width, height}, preset, mipmaps, rawUastc = 
     let bytes;
     const size = encoder.encode({byteLength: 0xffffffff, set(view) { bytes = view.slice().buffer; }});
     if (!size || bytes?.byteLength !== size) throw new Error("Basis Universal could not encode this image.");
-    if (preset === "uastc" && !rawUastc) removeUastcPaddingKey(bytes);
     return bytes;
   } finally {
     encoder.delete();
@@ -281,10 +263,10 @@ self.addEventListener("message", async ({data}) => {
       stage = "encode";
       const {basis, profile} = await loadEncoder();
       if (phase !== "inspecting") return;
-      const {path, reason} = routeImage(frame, profile);
+      const route = routeImage(frame, profile);
       const {buildId, singlePassPixelLimit, stripBounds} = profile;
       const inspection = {jobId, width: frame.width, height: frame.height, buildId, singlePassPixelLimit,
-        stripBounds, path, reason, compactAvailable: path === "uastc-strips"};
+        stripBounds, ...route};
       job = {jobId, source, basis, profile, inspection, orientation: frame.orientation};
       phase = "ready";
       self.postMessage({type, jobId, inspection});
@@ -299,41 +281,40 @@ self.addEventListener("message", async ({data}) => {
     const frame = inspectHeader(source);
     const route = routeImage(frame, profile);
     if (frame.width !== inspection.width || frame.height !== inspection.height || frame.orientation !== job.orientation ||
-        route.path !== inspection.path || route.path !== data.path || "source" in data) {
+        route.path !== inspection.path || route.path !== data.path || "source" in data ||
+        ("width" in data && data.width !== frame.width) || ("height" in data && data.height !== frame.height)) {
       throw new Error("Encode request disagrees with inspection.");
     }
     const path = requireSupportedPath(route, profile);
     const {preset, mipmaps} = data;
-    const compact = preset === "uastc-zstd" && inspection.compactAvailable;
-    if ((!compact && preset !== "etc1s" && preset !== "uastc") || typeof mipmaps !== "boolean") {
-      throw new Error("Invalid encoding options.");
+    if (!route.allowedPresets.includes(preset) || typeof mipmaps !== "boolean") {
+      throw new Error("Invalid encoding options for the inspected route.");
     }
-    if (path === "uastc-strips" && preset === "etc1s") throw new Error("Strip encoding requires UASTC.");
     const reportPhase = phase => self.postMessage({type: "encode-phase", jobId, phase});
     stage = "decode";
     if (path === "uastc-strips") reportPhase("decode");
     const image = await decodeSource(source, frame, path, profile);
     try {
       if (phase !== "encoding") return;
-      stage = "encode";
+      stage = preset === "uastc-zstd" ? "compactStartup" : "encode";
       let bytes;
-      if (path === "uastc-strips") {
-        reportPhase("preparingStrips");
+      importScripts("encoder-ktx2.js");
+      if (preset === "uastc-zstd") {
+        if (path === "uastc-strips") reportPhase("preparingStrips");
+        reportPhase("startingZstd");
+        const zstd = await loadZstd();
+        if (phase !== "encoding") return;
+        stage = "compactInvalid";
         importScripts("encoder-strips.js");
+        if (path === "single-pass") reportPhase("encoding");
         const progress = (completed, total) => {
           if (completed === 0) reportPhase("firstStrip");
           self.postMessage({type: "encode-progress", jobId, completed, total});
         };
-        if (compact) {
-          reportPhase("startingZstd");
-          const zstd = await loadZstd();
-          if (phase !== "encoding") return;
-          bytes = encodeZstdStrips(basis, image, mipmaps, progress, zstd, () => reportPhase("assemblingCompact"));
-        } else {
-          bytes = encodeUastcStrips(basis, image, mipmaps, progress);
-        }
+        bytes = encodeCompact(basis, image, mipmaps, path, progress, zstd, () => reportPhase("assemblingCompact"));
       } else {
         bytes = encodePixels(basis, image, preset, mipmaps);
+        verifyTexture(bytes, frame, mipmaps, 1);
       }
       self.postMessage({type, jobId, bytes}, [bytes]);
     } finally {
