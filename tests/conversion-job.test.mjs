@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
+import {readFile} from "node:fs/promises";
 import {test} from "node:test";
 import {fixture, loadInstalledFilePicker} from "./picker-fixture.mjs";
 import {chunk, webp, webpContainer} from "./texture-fixtures.mjs";
@@ -1408,6 +1409,25 @@ test("silent listing acknowledgement preserves confirmed creation and ignores it
   }, directory);
   assert.deepEqual(await page.evaluate(() => [picker.result.files, renders, browses.length, uploads.length,
     selections, fieldA.value, fieldB.value, persisted]), [["newer.webp"], 0, 1, 1, [output], output, "other.webp", source]);
+});
+
+test("incompatible EXIF 6 decoder result stops the picker dialog before upload or field changes", async t => {
+  const input = await readFile(new URL("./fixtures/exif6-3072x4096.webp", import.meta.url));
+  const {page} = await jobFixture(t, {realWorker: true, bytes: Array.from(input)});
+  const worker = await readFile(new URL("../scripts/encoder-worker.js", import.meta.url), "utf8");
+  await page.context().route("**/scripts/encoder-worker.js", route => route.fulfill({
+    contentType: "text/javascript",
+    body: `const nativeDecode = self.createImageBitmap.bind(self);
+      self.createImageBitmap = blob => nativeDecode(blob, {resizeWidth: 13, resizeHeight: 9});
+      ${worker}`
+  }));
+  await open(page);
+  await ready(page);
+  await convert(page);
+  await waitForStage(page, "Decoding WebP failed.");
+  assert.match(await status(page).textContent(), /dimensions disagree/);
+  assert.deepEqual(await page.evaluate(() => [uploads, selections, browses, fieldA.value, fieldB.value,
+    persisted, [...files.keys()]]), [[], [], [], source, "other.webp", source, [source, plain]]);
 });
 
 for (const failure of ["read", "malformed", "animated", "disagreeing", "initialization", "encoder"]) {

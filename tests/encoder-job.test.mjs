@@ -136,7 +136,7 @@ test("only the first EXIF chunk can authorize swapped bitmap dimensions", () => 
   const inspectHeader = vm.runInContext("inspectHeader", workerFixture().context);
   for (const [first, second] of [[6, 1], [1, 6]]) {
     const source = webpContainer(chunk("VP8X", canvas), image, exifOrientation(first), exifOrientation(second));
-    assert.equal(inspectHeader(Uint8Array.from(source).buffer).quarterTurn, first === 6);
+    assert.equal(inspectHeader(Uint8Array.from(source).buffer).orientation, first);
   }
 });
 
@@ -275,11 +275,11 @@ test("a portrait frame rotated into strip bounds rejects ETC1S before decode", a
   assert.deepEqual(calls, {init: 1, decode: 0, bitmapClose: 0, close: 1});
 });
 
-test("a decoder ignoring EXIF can still encode ETC1S at the single-pass limit", async () => {
+test("a decoder ignoring EXIF encodes displayed axes at the single-pass limit", async () => {
   const worker = stripWorker([3072, 4096]);
   worker.context.OffscreenCanvas = class {
     getContext() {
-      return {drawImage() {}, getImageData(x, y, width, height) { return {width, height}; }};
+      return {setTransform() {}, drawImage() {}, getImageData(x, y, width, height) { return {width, height}; }};
     }
   };
   const singlePass = [];
@@ -292,7 +292,7 @@ test("a decoder ignoring EXIF can still encode ETC1S at the single-pass limit", 
   assert.deepEqual([inspection.width, inspection.height, inspection.path], [4096, 3072, "single-pass"]);
   const result = await encode(worker, inspection, {preset: "etc1s", mipmaps: false});
   assert.equal(result.bytes?.byteLength, 4);
-  assert.deepEqual(singlePass, [[3072, 4096, "etc1s", false]]);
+  assert.deepEqual(singlePass, [[4096, 3072, "etc1s", false]]);
   assert.deepEqual(worker.calls, {init: 1, decode: 1, bitmapClose: 1, close: 1});
 });
 
@@ -301,7 +301,7 @@ test("submission rechecks the first EXIF orientation even within the same single
   const source = orientedFrame(3072, 4096, 6);
   const {inspection} = await worker.send({type: "inspect", jobId: 1, source});
   assert.deepEqual([inspection.width, inspection.height, inspection.path], [4096, 3072, "single-pass"]);
-  new Uint8Array(source).set(new Uint8Array(orientedFrame(3072, 4096, 1)));
+  new Uint8Array(source).set(new Uint8Array(orientedFrame(3072, 4096, 8)));
   const {error} = await encode(worker, inspection);
   assert.equal(error.stage, "validate");
   assert.match(error.message, /disagrees with inspection/);

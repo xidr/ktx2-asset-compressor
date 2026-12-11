@@ -45,7 +45,7 @@ function allocateTexture(levels, headerBytes, descriptor, supercompression = 0) 
 }
 
 // A consumer must finish with this band's borrowed views before returning.
-function visitUastcBands(basis, bitmap, levels, onProgress, consume) {
+function visitUastcBands(basis, image, levels, onProgress, consume) {
   const total = levels.reduce((sum, level) => sum + level.length, 0);
   let completed = 0;
   onProgress(completed, total);
@@ -58,7 +58,7 @@ function visitUastcBands(basis, bitmap, levels, onProgress, consume) {
     for (let y = 0; y < height; y += bandHeight) {
       const rows = Math.min(bandHeight, height - y);
       // Translate the same full-image filter for every band, including the partial last one.
-      ctx.drawImage(bitmap, 0, -y, width, height);
+      image.draw(ctx, width, height, y);
       const pixels = ctx.getImageData(0, 0, width, rows);
       const band = encodePixels(basis, pixels, "uastc", false, true);
       const header = new DataView(band);
@@ -78,10 +78,10 @@ function visitUastcBands(basis, bitmap, levels, onProgress, consume) {
   }
 }
 
-function encodeUastcStrips(basis, bitmap, mipmaps, onProgress) {
-  const levels = stripLevels(bitmap.width, bitmap.height, mipmaps);
+function encodeUastcStrips(basis, image, mipmaps, onProgress) {
+  const levels = stripLevels(image.width, image.height, mipmaps);
   let output;
-  visitUastcBands(basis, bitmap, levels, onProgress, (level, y, band, descriptor, blocks) => {
+  visitUastcBands(basis, image, levels, onProgress, (level, y, band, descriptor, blocks) => {
     if (!output) output = allocateTexture(levels, new Uint8Array(band, 0, ktxHeaderSize), descriptor);
     // Any RGBA band makes the whole texture RGBA, even if the first band was opaque.
     if (descriptor[31] === 3) output.set(descriptor, ktxHeaderSize + levels.length * levelEntrySize);
@@ -90,11 +90,11 @@ function encodeUastcStrips(basis, bitmap, mipmaps, onProgress) {
   return output.buffer;
 }
 
-function encodeZstdStrips(basis, bitmap, mipmaps, onProgress, zstd, onAssemble) {
-  const levels = stripLevels(bitmap.width, bitmap.height, mipmaps);
+function encodeZstdStrips(basis, image, mipmaps, onProgress, zstd, onAssemble) {
+  const levels = stripLevels(image.width, image.height, mipmaps);
   let headerBytes, dfd, stream;
   try {
-    visitUastcBands(basis, bitmap, levels, onProgress, (level, y, band, descriptor, blocks) => {
+    visitUastcBands(basis, image, levels, onProgress, (level, y, band, descriptor, blocks) => {
       headerBytes ??= new Uint8Array(band, 0, ktxHeaderSize).slice();
       if (!dfd || (dfd[31] !== 3 && descriptor[31] === 3)) dfd = descriptor.slice();
       if (y === 0) {

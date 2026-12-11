@@ -55,24 +55,24 @@ function requireSupportedPath({path, reason}, profile) {
 
 // Bitmap decoding can apply an EXIF quarter turn to the frame. Only IFD0 orientation
 // is relevant here. Bound every read to this metadata chunk and ignore unusable tags.
-function hasQuarterTurn(view, start, end) {
+function readOrientation(view, start, end) {
   if (end - start >= 6 && view.getUint32(start) === 0x45786966 && view.getUint16(start + 4) === 0) start += 6;
-  if (end - start < 8) return false;
+  if (end - start < 8) return 1;
   const order = view.getUint16(start);
   const little = order === 0x4949;
-  if ((!little && order !== 0x4d4d) || view.getUint16(start + 2, little) !== 42) return false;
+  if ((!little && order !== 0x4d4d) || view.getUint16(start + 2, little) !== 42) return 1;
   const directory = start + view.getUint32(start + 4, little);
-  if (directory < start + 8 || directory + 2 > end) return false;
+  if (directory < start + 8 || directory + 2 > end) return 1;
   const count = view.getUint16(directory, little);
-  if (directory + 2 + count * 12 > end) return false;
+  if (directory + 2 + count * 12 > end) return 1;
   for (let i = 0; i < count; i++) {
     const entry = directory + 2 + i * 12;
     if (view.getUint16(entry, little) !== 0x0112 || view.getUint16(entry + 2, little) !== 3 ||
         view.getUint32(entry + 4, little) !== 1) continue;
     const orientation = view.getUint16(entry + 8, little);
-    return orientation >= 5 && orientation <= 8;
+    return orientation >= 1 && orientation <= 8 ? orientation : 1;
   }
-  return false;
+  return 1;
 }
 
 function inspectHeader(source) {
@@ -87,7 +87,8 @@ function inspectHeader(source) {
   const uint24 = offset => view.getUint16(offset, true) + bytes[offset + 2] * 65536;
   let canvasWidth, canvasHeight;
   let frame;
-  let quarterTurn;
+  let orientation = 1;
+  let firstExif, duplicateExif = false;
   for (let offset = 12; offset < bytes.length;) {
     if (offset + 8 > bytes.length) throw new Error("Truncated WebP chunk header.");
     const type = tag(offset);
@@ -134,34 +135,90 @@ function inspectHeader(source) {
       frame = {width, height};
     }
     // The WebP container spec permits readers to use only the first EXIF chunk.
-    if (type === "EXIF" && quarterTurn === undefined) quarterTurn = hasQuarterTurn(view, start, end);
+    if (type === "EXIF") {
+      if (firstExif === undefined) {
+        firstExif = offset;
+        orientation = readOrientation(view, start, end);
+      } else duplicateExif = true;
+    }
     offset = next;
   }
   if (!frame) throw new Error("WebP image chunk is missing.");
-  if (quarterTurn) return {width: frame.height, height: frame.width, quarterTurn: true};
-  return {...frame, quarterTurn: false};
+  const {width, height} = frame;
+  return {width: orientation >= 5 ? height : width, height: orientation >= 5 ? width : height,
+    orientation, firstExif, duplicateExif};
 }
 
-async function decodeSource(source, {width, height, quarterTurn}, path, profile) {
-  const bitmap = await createImageBitmap(new Blob([source], {type: "image/webp"}));
+// Copy compressed chunk ranges into the decoder Blob. For a known raw decode omit
+// all EXIF. For a rectangular quarter turn keep the first EXIF and omit duplicates.
+function decoderBlob(source, firstExif, keepFirst) {
+  const view = new DataView(source);
+  const bytes = new Uint8Array(source);
+  const extended = view.getUint32(12) === 0x56503858; // VP8X
+  const header = bytes.slice(0, extended ? 30 : 12);
+  if (extended && !keepFirst) header[20] &= ~8;
+  const parts = [header];
+  let from = header.length;
+  let length = bytes.length;
+  // inspectHeader has already checked these chunk boundaries and padding.
+  for (let offset = firstExif; offset < bytes.length;) {
+    const size = view.getUint32(offset + 4, true);
+    const next = offset + 8 + size + size % 2;
+    if (view.getUint32(offset) === 0x45584946 && !(keepFirst && offset === firstExif)) {
+      if (from < offset) parts.push(bytes.subarray(from, offset));
+      from = next;
+      length -= next - offset;
+    }
+    offset = next;
+  }
+  new DataView(header.buffer).setUint32(4, length - 8, true);
+  if (from < bytes.length) parts.push(bytes.subarray(from));
+  return new Blob(parts, {type: "image/webp"});
+}
+
+// Canvas coefficients for EXIF IFD0 orientations, indexed by tag value.
+const transforms = [null, [1, 0, 0, 1], [-1, 0, 0, 1], [-1, 0, 0, -1], [1, 0, 0, -1],
+  [0, 1, 1, 0], [0, 1, -1, 0], [0, -1, -1, 0], [0, -1, 1, 0]];
+
+async function decodeSource(source, {width, height, orientation, firstExif, duplicateExif}, path, profile) {
+  const quarterTurn = orientation >= 5;
+  const distinctAxes = quarterTurn && width !== height;
+  const forceRaw = firstExif !== undefined && !distinctAxes;
+  const input = forceRaw || duplicateExif
+    ? decoderBlob(source, firstExif, distinctAxes)
+    : new Blob([source], {type: "image/webp"});
+  const bitmap = await createImageBitmap(input);
   let keepBitmap = false;
   try {
-    // Some decoders leave the axes of a quarter-turned frame in raw order.
-    if (!(bitmap.width === width && bitmap.height === height) &&
-        !(quarterTurn && bitmap.width === height && bitmap.height === width)) {
+    const rawAxes = quarterTurn && bitmap.width === height && bitmap.height === width;
+    const displayedAxes = bitmap.width === width && bitmap.height === height;
+    if (!(displayedAxes || rawAxes)) {
       throw new Error("Decoded WebP dimensions disagree with the inspected frame.");
     }
     if (requireSupportedPath(routeImage(bitmap, profile), profile) !== path) {
       throw new Error("Decoded WebP encoding path disagrees with inspection.");
     }
+    const transform = forceRaw || !displayedAxes ? orientation : 1;
+    const [a, b, c, d] = transforms[transform];
+    const image = {
+      width, height,
+      draw(context, levelWidth, levelHeight, y) {
+        const left = a < 0 || c < 0 ? levelWidth : 0;
+        const top = b < 0 || d < 0 ? levelHeight : 0;
+        context.setTransform(a, b, c, d, left, top - y);
+        const swap = transform >= 5;
+        context.drawImage(bitmap, 0, 0, swap ? levelHeight : levelWidth, swap ? levelWidth : levelHeight);
+      },
+      close() { bitmap.close(); }
+    };
     if (path === "uastc-strips") {
       keepBitmap = true; // The strip caller releases it after the last band or on failure.
-      return bitmap;
+      return image;
     }
-    const surface = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const surface = new OffscreenCanvas(width, height);
     const context = surface.getContext("2d", {colorSpace: "srgb"});
-    context.drawImage(bitmap, 0, 0);
-    return context.getImageData(0, 0, bitmap.width, bitmap.height);
+    image.draw(context, width, height, 0);
+    return context.getImageData(0, 0, width, height);
   } finally {
     if (!keepBitmap) bitmap.close();
   }
@@ -228,7 +285,7 @@ self.addEventListener("message", async ({data}) => {
       const {buildId, singlePassPixelLimit, stripBounds} = profile;
       const inspection = {jobId, width: frame.width, height: frame.height, buildId, singlePassPixelLimit,
         stripBounds, path, reason, compactAvailable: path === "uastc-strips"};
-      job = {jobId, source, basis, profile, inspection};
+      job = {jobId, source, basis, profile, inspection, orientation: frame.orientation};
       phase = "ready";
       self.postMessage({type, jobId, inspection});
       return;
@@ -241,7 +298,7 @@ self.addEventListener("message", async ({data}) => {
     const {source, basis, profile, inspection} = job;
     const frame = inspectHeader(source);
     const route = routeImage(frame, profile);
-    if (frame.width !== inspection.width || frame.height !== inspection.height ||
+    if (frame.width !== inspection.width || frame.height !== inspection.height || frame.orientation !== job.orientation ||
         route.path !== inspection.path || route.path !== data.path || "source" in data) {
       throw new Error("Encode request disagrees with inspection.");
     }

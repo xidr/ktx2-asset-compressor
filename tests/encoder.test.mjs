@@ -24,48 +24,103 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, {wasmBytes} = {}) {
+// These probes run inside the worker. Both controls use Chromium's WebP decoder.
+function probeOrientationDecoder(mode, maxCanvasHeight) {
+  const decode = self.createImageBitmap.bind(self);
+  const NativeCanvas = self.OffscreenCanvas;
+  if (maxCanvasHeight) {
+    self.OffscreenCanvas = class extends NativeCanvas {
+      constructor(width, height) {
+        if (height > maxCanvasHeight) throw new Error(`Strip canvas exceeds ${maxCanvasHeight} rows.`);
+        super(width, height);
+      }
+    };
+  }
+  self.createImageBitmap = async blob => {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const exif = bytes.length - 40; // Final chunk contains Exif\0\0 and a 26-byte little-endian TIFF.
+    const tag = new DataView(bytes.buffer, exif + 8 + 6 + 18, 2);
+    if (new TextDecoder().decode(bytes.subarray(exif, exif + 4)) !== "EXIF" || tag.getUint16(0, true) !== 6) {
+      throw new Error("Expected an EXIF 6 decoder input.");
+    }
+    if (mode === "ignored") {
+      tag.setUint16(0, 1, true);
+      blob = new Blob([bytes], {type: "image/webp"});
+    }
+    let bitmap = await decode(blob);
+    // Supply the applied bitmap explicitly on engines that ignore WebP EXIF.
+    const rawWidth = 1 + bytes[24] + (bytes[25] << 8) + (bytes[26] << 16);
+    if (mode === "applied" && bitmap.width === rawWidth) {
+      const canvas = new NativeCanvas(bitmap.height, bitmap.width);
+      const ctx = canvas.getContext("2d");
+      ctx.translate(bitmap.height, 0);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      bitmap = canvas.transferToImageBitmap();
+    }
+    const {width, height} = bitmap;
+    const ctx = new NativeCanvas(2, 2).getContext("2d");
+    for (const y of [0, 1]) for (const x of [0, 1]) {
+      ctx.drawImage(bitmap, x * (width - 1), y * (height - 1), 1, 1, x, y, 1, 1);
+    }
+    const pixels = Array.from(ctx.getImageData(0, 0, 2, 2).data);
+    await fetch("/decoder-observation", {method: "POST",
+      body: JSON.stringify({tag: tag.getUint16(0, true), width, height, pixels})});
+    return bitmap;
+  };
+}
+
+async function fixture(t, {wasmBytes, decodeMode, maxCanvasHeight = null, square = false} = {}) {
   const page = await browser.newPage();
   t.after(() => page.close());
   const files = [];
+  const decoderInputs = [];
   await page.context().route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (url.pathname === "/") return route.fulfill({contentType: "text/html", body: "<title>Encoder fixture</title>"});
+    if (url.pathname === "/decoder-observation") {
+      decoderInputs.push(route.request().postDataJSON());
+      return route.fulfill({body: ""});
+    }
     assert.ok(url.pathname.startsWith(prefix), url.href);
     const path = url.pathname.slice(prefix.length);
     files.push(path);
     const wasm = path.endsWith(".wasm");
-    const body = wasm && wasmBytes ? wasmBytes : await readFile(new URL(path, root));
+    let body = wasm && wasmBytes ? wasmBytes : await readFile(new URL(path, root));
+    if (decodeMode && path === "scripts/encoder-worker.js") {
+      body = `(${probeOrientationDecoder})(${JSON.stringify(decodeMode)}, ${maxCanvasHeight});\n${body}`;
+    }
     return route.fulfill({contentType: wasm ? "application/wasm" : "text/javascript", body});
   });
   await page.goto(origin);
-  await page.evaluate(async prefix => {
+  await page.evaluate(async ({prefix, square}) => {
     const {inspectWebP, encodeWebP} = await import(prefix + "scripts/encoder.mjs");
     window.inspectWebP = inspectWebP;
     window.runEncoder = encodeWebP;
     const canvas = document.createElement("canvas");
-    canvas.width = 64;
+    canvas.width = square ? 32 : 64;
     canvas.height = 32;
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "red";
-    ctx.fillRect(0, 0, 32, 16);
+    ctx.fillRect(0, 0, canvas.width / 2, 16);
     ctx.fillStyle = "rgba(0,255,0,0.5)";
-    ctx.fillRect(32, 0, 32, 16);
+    ctx.fillRect(canvas.width / 2, 0, canvas.width / 2, 16);
     ctx.fillStyle = "blue";
-    ctx.fillRect(0, 16, 32, 16);
+    ctx.fillRect(0, 16, canvas.width / 2, 16);
     const webp = await new Promise(resolve => canvas.toBlob(resolve, "image/webp", 1));
     window.sourceWebP = await webp.arrayBuffer();
-  }, prefix);
-  return {page, files};
+  }, {prefix, square});
+  return {page, files, decoderInputs};
 }
 
-function inspectKtx2(bytes) {
+function inspectKtx2(bytes, {strip = false, corners = false} = {}) {
   const file = new basis.KTX2File(bytes);
   try {
     assert.ok(file.isValid());
     assert.ok(file.startTranscoding());
-    assert.ok(file.getKeyValueSize("KTXwriter") > 0);
+    assert.equal(file.getKeyValueSize("KTXwriter") > 0, !strip);
     assert.equal(file.getKeyValueSize("\x7f\x7f"), 0, "alignment padding must be outside the metadata");
     const levels = [];
     for (let level = 0; level < file.getLevels(); level++) {
@@ -75,8 +130,12 @@ function inspectKtx2(bytes) {
     const format = basis.transcoder_texture_format.cTFRGBA32.value;
     const rgba = new Uint8Array(file.getImageTranscodedSizeInBytes(0, 0, 0, format));
     assert.ok(file.transcodeImage(rgba, 0, 0, 0, format, 0, -1, -1));
-    const pixels = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].map(([x, y]) => {
-      const offset = (Math.floor(y * file.getHeight()) * file.getWidth() + Math.floor(x * file.getWidth())) * 4;
+    const coordinates = corners ? [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) =>
+      [x * (file.getWidth() - 1), y * (file.getHeight() - 1)]) :
+      [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].map(([x, y]) =>
+        [Math.floor(x * file.getWidth()), Math.floor(y * file.getHeight())]);
+    const pixels = coordinates.map(([x, y]) => {
+      const offset = (y * file.getWidth() + x) * 4;
       return Array.from(rgba.subarray(offset, offset + 4));
     });
     let orientation = "rd"; // KTX2 default for 2D textures without the key.
@@ -91,6 +150,16 @@ function inspectKtx2(bytes) {
     file.close();
     file.delete();
   }
+}
+
+async function downloadTexture(page, url) {
+  const [download] = await Promise.all([page.waitForEvent("download"), page.evaluate(url => {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "worker.ktx2";
+    link.click();
+  }, url)]);
+  return download.path();
 }
 
 for (const preset of ["etc1s", "uastc"]) {
@@ -135,13 +204,7 @@ for (const mipmaps of [false, true]) {
     assert.equal(files.filter(path => path === bundle + "basis_encoder.wasm").length, 1);
     assert.ok(!files.includes(zstdBinding));
     assert.equal(reference.length, mipmaps ? 13 : 1);
-    const [download] = await Promise.all([page.waitForEvent("download"), page.evaluate(url => {
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "worker.ktx2";
-      link.click();
-    }, url)]);
-    const path = await download.path();
+    const path = await downloadTexture(page, url);
     const bytes = await readFile(path);
     const completed = [0];
     let total = 0;
@@ -323,29 +386,37 @@ async function browserDisplay(page, source) {
   }, Array.from(source));
 }
 
-for (const duplicate of [false, true]) {
-  test(`worker matches the browser display orientation for WebP with ${duplicate ? "conflicting EXIF chunks" : "one EXIF chunk"}`, async t => {
-    const {page} = await fixture(t);
+for (const {orientation, order, duplicate, square} of [
+  {orientation: 6, order: [2, 0, 3, 1]}, {orientation: 6, order: [2, 0, 3, 1], duplicate: true},
+  {orientation: 6, order: [2, 0, 3, 1], square: true}, {orientation: 2, order: [1, 0, 3, 2]},
+  {orientation: 3, order: [3, 2, 1, 0]}, {orientation: 4, order: [2, 3, 0, 1]},
+  {orientation: 5, order: [0, 2, 1, 3]}, {orientation: 7, order: [3, 1, 2, 0]},
+  {orientation: 8, order: [1, 3, 0, 2]}
+]) {
+  const shape = square ? "square" : "rectangular";
+  test(`worker preserves displayed corners for ${shape} EXIF ${orientation}${duplicate ? " with conflicting EXIF chunks" : ""}`, async t => {
+    const {page} = await fixture(t, {square});
     const still = Buffer.from(await page.evaluate(() => Array.from(new Uint8Array(sourceWebP))));
     assert.equal(still.toString("ascii", 12, 16), "VP8X");
+    const raw = await browserDisplay(page, still);
+    const dimensions = orientation >= 5 ? [raw.dimensions[1], raw.dimensions[0]] : raw.dimensions;
+    const expected = order.map(index => raw.samples[index]);
     still[20] |= 8;
-    const first = exifOrientation(6, {prefixed: !duplicate}); // 90 degrees clockwise.
+    const first = exifOrientation(orientation, {prefixed: !duplicate});
     const single = webp(still.subarray(12), first);
     const source = duplicate ? webp(still.subarray(12), first, exifOrientation(1)) : single;
-    const native = await browserDisplay(page, source);
-    if (duplicate) assert.deepEqual(native, await browserDisplay(page, single));
     const {inspection, bytes} = await page.evaluate(async data => {
       const job = await inspectWebP(Uint8Array.from(data).buffer);
       const encoded = await job.encode({preset: "uastc", mipmaps: false});
       return {inspection: job.inspection, bytes: Array.from(new Uint8Array(encoded))};
     }, Array.from(source));
-    assert.deepEqual([inspection.width, inspection.height, inspection.path], [32, 64, "single-pass"]);
+    assert.deepEqual([inspection.width, inspection.height, inspection.path], [...dimensions, "single-pass"]);
     const output = inspectKtx2(Uint8Array.from(bytes));
-    assert.deepEqual(output.levels, [native.dimensions]);
+    assert.deepEqual(output.levels, [dimensions]);
     assert.equal(output.orientation, "rd");
     for (const [i, pixel] of output.pixels.entries()) {
       for (const channel of [0, 1, 2, 3]) {
-        if (native.samples[i][3] || channel === 3) assert.ok(Math.abs(pixel[channel] - native.samples[i][channel]) <= 16);
+        if (expected[i][3] || channel === 3) assert.ok(Math.abs(pixel[channel] - expected[i][channel]) <= 16);
       }
     }
   });
@@ -377,30 +448,45 @@ test("a one-pixel source can produce a KTX2 larger than its raw pixels", async t
   assert.deepEqual(inspectKtx2(Uint8Array.from(bytes)).levels, [[1, 1]]);
 });
 
-// Read the actual KTX2 header and DFD model in Chromium so large outputs stay there.
-for (const preset of ["etc1s", "uastc"]) {
-  test(`single-pass ${preset} reaches 4096 × 3072 on the shipped build`, {timeout: 180000}, async t => {
-    const {page, files} = await fixture(t);
-    const result = await page.evaluate(async preset => {
-      const canvas = new OffscreenCanvas(4096, 3072);
-      canvas.getContext("2d").fillRect(0, 0, canvas.width, canvas.height);
-      const blob = await canvas.convertToBlob({type: "image/webp"});
-      const job = await inspectWebP(await blob.arrayBuffer());
-      const bytes = await job.encode({preset, mipmaps: false});
-      const header = new DataView(bytes);
-      const dfd = header.getUint32(48, true);
-      return {
-        inspection: job.inspection, dimensions: [header.getUint32(20, true), header.getUint32(24, true)],
-        levels: header.getUint32(40, true), model: header.getUint8(dfd + 12)
-      };
-    }, preset);
-    assert.deepEqual(result.inspection, {
-      jobId: 1, width: 4096, height: 3072, buildId: "basis-v2_50-wasm32-48d4e39c",
-      singlePassPixelLimit: 12582912, stripBounds, path: "single-pass", reason: "within-limit", compactAvailable: false
+const rawCorners = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255]];
+const displayedCorners = [rawCorners[2], rawCorners[0], rawCorners[3], rawCorners[1]];
+
+for (const [rawWidth, preset] of [[3072, "etc1s"], [3072, "uastc"], [3073, "uastc"]]) {
+  const strip = rawWidth === 3073; // A single row in the final displayed band.
+  for (const decodeMode of ["native", "ignored", "applied"]) {
+    test(`EXIF 6 ${rawWidth} × 4096 with ${decodeMode} decoder encodes displayed ${preset} corners`, {timeout: 180000}, async t => {
+      const {page, files, decoderInputs} = await fixture(t, {decodeMode, maxCanvasHeight: strip ? 256 : null});
+      const source = await readFile(new URL(`./fixtures/exif6-${rawWidth}x4096.webp`, import.meta.url));
+      const {inspection, url} = await page.evaluate(async ({data, preset}) => {
+        const job = await inspectWebP(Uint8Array.from(data).buffer);
+        const bytes = await job.encode({preset, mipmaps: false});
+        return {inspection: job.inspection, url: URL.createObjectURL(new Blob([bytes]))};
+      }, {data: Array.from(source), preset});
+      assert.deepEqual(inspection, {
+        jobId: 1, width: 4096, height: rawWidth, buildId: "basis-v2_50-wasm32-48d4e39c",
+        singlePassPixelLimit: 12582912, stripBounds, path: strip ? "uastc-strips" : "single-pass",
+        reason: strip ? "within-strip-bounds" : "within-limit", compactAvailable: strip
+      });
+      assert.equal(decoderInputs.length, 1);
+      const [input] = decoderInputs;
+      const raw = decodeMode === "native" ? input.width === rawWidth : decodeMode === "ignored";
+      assert.equal(input.tag, decodeMode === "ignored" ? 1 : 6);
+      assert.deepEqual([input.width, input.height], raw ? [rawWidth, 4096] : [4096, rawWidth]);
+      assert.deepEqual(input.pixels, (raw ? rawCorners : displayedCorners).flat());
+
+      const bytes = await readFile(await downloadTexture(page, url));
+      assert.deepEqual([bytes.readUInt32LE(20), bytes.readUInt32LE(24)], [4096, rawWidth]);
+      assert.equal(bytes[bytes.readUInt32LE(48) + 12], preset === "etc1s" ? 163 : 166);
+      if (strip) assert.equal(bytes.readUInt32LE(44), 0);
+      const output = inspectKtx2(bytes, {strip, corners: true});
+      assert.deepEqual(output.levels, [[4096, rawWidth]]);
+      assert.equal(output.orientation, "rd");
+      for (const [i, pixel] of output.pixels.entries()) {
+        assert.ok(pixel.every((v, c) => Math.abs(v - displayedCorners[i][c]) <= 16),
+          `transcoded corner ${i}: ${pixel}, expected ${displayedCorners[i]}`);
+      }
+      assert.equal(files.filter(path => path === bundle + "basis_encoder.wasm").length, 1);
+      assert.ok(!files.includes(zstdBinding));
     });
-    assert.deepEqual(result.dimensions, [4096, 3072]);
-    assert.equal(result.levels, 1);
-    assert.equal(result.model, preset === "etc1s" ? 163 : 166);
-    assert.equal(files.filter(path => path === bundle + "basis_encoder.wasm").length, 1);
-  });
+  }
 }
