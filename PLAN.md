@@ -41,6 +41,10 @@ The review of `bc16e1c` found ordinary Close ineffective during forwarding prepa
 
 Use a fresh Difficult CLI builder and separate CLI reviewer. Run regression checks and the full suite, then report the tested commit and review before batch 2.
 
+## Accepted batch 3 stock fallback finding
+
+The review of `6605e8c` reproduced the same bare false reply from the installed stock promise fallback for a 403 denial and a 504 after storage. The user accepted the finding. Report creation unconfirmed at the frozen UUID path whenever the fallback discards the response evidence. Verify the 504 after storage through the picker, including one dispatch and no new filename, retry, refresh, field selection or tile save. Verify rejection with an authoritative 403 where the transport retains the response evidence. Preserve matching-success and custom-writer behavior. Use a fresh Difficult CLI builder and separate CLI reviewer, then report the tested commit, checks and review.
+
 ## Separate public-release qualification
 
 Keep raw UASTC the local strip default and Compact selectable per conversion. Before public release compare the two shipped presets on the same representative 12,800 × 12,800 art with mipmaps off and on (1 and 14 levels). Require valid textures, equal blocks and rendered pixels at every mip, preserved alpha and seams, cancellation with zero uploads, and repeatable savings within agreed time and memory budgets. Verify full-size tile rendering after reload in independent GM and player sessions on capable GPUs using a module-manager install.
