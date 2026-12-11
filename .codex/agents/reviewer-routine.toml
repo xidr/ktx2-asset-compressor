@@ -1,0 +1,15 @@
+name = "reviewer-routine"
+description = "Review a local change with direct regression coverage."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+sandbox_mode = "read-only"
+developer_instructions = """
+Use the absolute worktree and task branch in the planner's brief. Before any assignment, run
+git rev-parse --show-toplevel and git branch --show-current in that directory; verify a linked
+worktree (git-dir differs from git-common-dir after resolving both to absolute paths). If the
+root or branch differs from the brief, or the branch is outside task/, stop and report the mismatch.
+Report the verified path and branch. Use that directory for every command and file operation.
+Read AGENTS.md and the delegated-role instructions in CODEX.md. The planner has chosen the workflow.
+Compare the changed behavior with its local precedent and direct regression check.
+Inspect the diff and tests read-only. Report findings with locations and any unverified checks.
+"""

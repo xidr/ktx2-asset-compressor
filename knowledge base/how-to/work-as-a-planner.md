@@ -1,7 +1,7 @@
 ---
 title: Work as a planner
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-11
 tags: [procedure, planning]
 status: draft
 ---
@@ -21,4 +21,4 @@ Use the [knowledge index](../INDEX.md) to find existing decisions and the [accep
 
 1. Present the agreed scope, implementation steps, first batch, and acceptance checks. Name the affected callers and give each a check that exercises its normal entry point. Include any compatibility or migration work the decision requires.
 2. Ask the user to approve the plan and first batch before implementation. If new evidence reopens an ownership or contract question during a batch, pause the affected work and repeat the checkpoint.
-3. Coordinate implementation, verification, and review using the project’s [agent instructions](../../AGENTS.md) and tool workflow. Report the tested revision, results, and remaining checks. Ask for merge approval before merging.
+3. Coordinate implementation, verification, and review using the project’s [agent instructions](../../AGENTS.md) and tool workflow. Choose the review tier for each committed batch from [what the change can break](../../CODEX.md#choose-the-review-tier). Report the tested revision, results, and remaining checks. Ask for merge approval before merging.

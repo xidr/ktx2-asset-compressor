@@ -65,28 +65,22 @@ Run the applicable worktree setup from `AGENTS.md`.
 Use a fresh builder for each build or fix assignment. Give it the absolute
 checkout path, exact branch, assigned plan steps, and applicable checks.
 
-**CLI mode.** Record the receiving project's role launcher and invocation in the Commands section of `AGENTS.md` before selecting this mode. For example, a project that supplies `tools/run-codex-role.sh` could use the following commands in the assigned worktree.
+**CLI mode.** From the verified checkout, run the launcher in [Commands](AGENTS.md#commands) with the selected role and the assignment brief.
 
-    tools/run-codex-role.sh builder-standard 'Implement steps 1 and 2 in PLAN.md.' task/<slug>
-    tools/run-codex-role.sh reviewer 'Review steps 1 and 2. Base <sha>, tested commit <sha>. Evidence: <checks and outcomes>.'
+**Native mode.** Start a fresh child named `builder-routine`, `builder-standard`, or `builder-difficult` for implementation. After the commit, select `reviewer-routine`, `reviewer-standard`, or `reviewer-difficult` using the [review criteria](#choose-the-review-tier). Give either child the checkout, branch, and assignment. Verify its reported root and branch before work proceeds.
 
-**Native mode.** Start a fresh child with the named `builder-routine`,
-`builder-standard`, `builder-difficult`, or `reviewer` role. Supply the same
-checkout, branch, and assignment. Check that the child's reported root and
-branch match the plan. Resolve a mismatch before edits.
+| Role | Default model and effort | CLI compaction | Assignment |
+|---|---|---|---|
+| Architect | GPT-6.2 Astra high | 128k | Decide ownership and shared contracts. Use Sol high to document existing behavior. |
+| Planner | GPT-6.2 Sol high | 128k | Plan against known behavior. Start with Astra high when discovering the affected callers is the hard part. |
+| Routine builder | GPT-6.2 Sol high | 128k | Follow a local precedent with direct checks. |
+| Standard builder | GPT-6.2 Sol high | 80k | Implement across components within agreed contracts. |
+| Difficult builder | GPT-6.2 Astra high | 80k | Handle design, compatibility, concurrency, migration, or partial failure. |
+| Routine reviewer | GPT-6.2 Sol high | 80k | Check a local behavior against its precedent and regression coverage. |
+| Standard reviewer | GPT-6.2 Sol high | 80k | Trace established contracts across affected components and callers. |
+| Difficult reviewer | GPT-6.2 Astra high | 80k | Examine shared contracts, timing, persistent state, and recovery where they can break. |
 
-The configured defaults for this project are:
-
-| Role | Model and effort | CLI compaction |
-|---|---|---|
-| Planner | GPT-6.2 Astra high | 128k |
-| Routine builder | GPT-6.2 Sol high | 128k |
-| Standard builder | GPT-6.2 Astra medium | 80k |
-| Difficult builder | GPT-6.2 Astra high | 80k |
-| Reviewer | GPT-6.2 Astra high | 80k |
-
-Native roles inherit the planner's 128k threshold. Keep the table aligned with
-`.codex/config.toml`, `.codex/roles/`, and `.codex/agents/`.
+The project default starts a planner on Sol high. For a planner investigating uncertain caller impact, start the chat with `codex -m gpt-6.2-astra`. Start an architect in a separate chat using the [architect command](AGENTS.md#commands). For architecture documentation, select Sol high in that chat. Native children inherit the planner's 128k compaction threshold. The legacy `reviewer` name remains available for existing briefs.
 
 ## 5. Build, verify, and review
 
@@ -100,6 +94,18 @@ plan assumption or shared-contract conflict to the planner.
 compare the staged diff with the tested changes, and commit the batch. Record
 the resulting commit with the checks that cover it. The planner owns Git writes
 and changes to `PLAN.md`.
+
+### Choose the review tier
+
+After committing each build or fix, the planner reads the base-to-tested-commit diff and the check results. Select the tier for the most consequential behavior the change could break. Choose independently of the builder tier and diff size. Record the tier and a one-sentence reason with the tested commit in `PLAN.md`. Include the failure to investigate, affected callers, base, tested commit, and check results in the review brief.
+
+| Tier | What could break? |
+|---|---|
+| Routine | The effect is local, an established precedent applies, and a direct regression check exercises the changed behavior. |
+| Standard | Several callers or components could disagree within an established contract. The reviewer must trace their entry points and verify evidence for each. |
+| Difficult | A shared contract, event ordering, cancellation, compatibility, migration, or partial failure could produce an incorrect or persistent result. Even a small edit can warrant this tier, such as a late upload confirmation overwriting a newer field selection. |
+
+If review uncovers a broader failure, the reviewer reports it to the planner. The planner reassesses the tier and assigns a fresh reviewer at the appropriate level.
 
 **Reviewer.** Review the committed batch read-only, using its base revision,
 covered steps, acceptance checks, applicable principles, and test evidence.

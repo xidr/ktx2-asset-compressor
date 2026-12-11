@@ -22,8 +22,9 @@ When a plan needs an architecture decision, the planner gives the user a prompt 
 | Task | Command or procedure |
 |---|---|
 | Set up a task checkout | From the module root, run `git worktree add -b task/<task-name> .worktree/<task-name> main`. Reuse an assigned checkout. |
-| Launch the Difficult CLI builder | From the verified task checkout, run `codex exec -C . -s workspace-write -m gpt-6.2-astra -c model_reasoning_effort=high -c model_auto_compact_token_limit=80000 -- '<builder-difficult brief>'`. Include the absolute checkout, branch, role instructions and approved batch in the brief. |
-| Launch the CLI reviewer | Run the same command with `-s read-only` and a reviewer brief giving the checkout, branch, base, tested commit and check results. |
+| Start an architect chat | Run `python3 .codex/run-role.py architect '<architect brief>'` for Astra high. For an existing-behavior documentation chat, use `codex -m gpt-6.2-sol '<architect brief>'` from the checkout. |
+| Launch a CLI builder | From the verified task checkout, run `python3 .codex/run-role.py builder-standard '<batch brief>'`, substituting the selected builder role. Include the absolute checkout, branch, approved steps and checks. |
+| Launch a CLI reviewer | Run `python3 .codex/run-role.py reviewer-standard '<review brief>'` from the verified checkout, substituting the planner's [selected reviewer tier](CODEX.md#choose-the-review-tier). Include checkout, branch, base, tested commit, failure to investigate, affected callers and check results. Reviewer profiles run read-only. |
 | Check package metadata | Run `python3 -m json.tool module.json`, then confirm each declared language file exists and defines the same keys. |
 | Check knowledge notes | Run the embedded check in [Write notes](knowledge%20base/how-to/write-notes.md#check-it-worked) from the checkout root. |
 | Run tests, lint or build | Install test tools with `npm ci` and `npx playwright install chromium --only-shell`. Run the picker browser checks with `npm test`. The module loads its ES modules directly. |

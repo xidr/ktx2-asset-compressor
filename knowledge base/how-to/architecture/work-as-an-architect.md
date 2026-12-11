@@ -1,7 +1,7 @@
 ---
 title: Work as an architect
 created: 2026-12-07
-updated: 2026-12-08
+updated: 2026-12-11
 tags: [procedure, architecture]
 status: draft
 ---
@@ -11,6 +11,8 @@ status: draft
 ## When to use
 
 Start here when acting as the project architect. The architect establishes who owns a behavior, what callers can rely on, where data and authority change hands, and how those agreements can be verified. Builders choose local implementation details within the agreed contracts.
+
+Use the [architect model and launch command](../../../AGENTS.md#commands) for the assignment.
 
 ## Choose the assignment
 
