@@ -106,6 +106,12 @@ function measuredUpload(url, source, directory, file, progress, {bodySent, signa
   });
 }
 
+function stockAllows(Stock, picker, source, directory) {
+  const target = Object.create(Stock.prototype);
+  Object.assign(target, {activeSource: source, sources: {[source]: {target: directory}}, options: picker.options, type: picker.type});
+  return target.canUpload === true;
+}
+
 function permitsDestination(picker, receiver, source, directory, liveGrant, endpoint) {
   const check = receiver.ktx2CanUploadTo;
   if (check !== undefined && (typeof check !== "function" || check.call(receiver, source, directory) !== true)) return false;
@@ -117,12 +123,10 @@ function permitsDestination(picker, receiver, source, directory, liveGrant, endp
     && permissionGetters.every(key => declared(Stock, Stock.prototype, key, true));
   if (!endpoint && !delegatedToStock) return typeof check === "function";
   // Only the verified stock getters can be evaluated on this destination view.
-  const target = Object.create(Stock.prototype);
-  Object.assign(target, {activeSource: source, sources: {[source]: {target: directory}}, options: picker.options, type: picker.type});
-  return target.canUpload === true;
+  return stockAllows(Stock, picker, source, directory);
 }
 
-export function nativeUploader(picker) {
+export function nativeUploader(picker, {localData = false} = {}) {
   const captured = picker.constructor;
   const configured = globalThis.CONFIG?.ux?.FilePicker;
   const Stock = foundry.applications.apps?.FilePicker;
@@ -157,11 +161,23 @@ export function nativeUploader(picker) {
   const prepare = needsPreparation ? preparation() : undefined;
   if (needsPreparation && typeof prepare !== "function") return;
   const upload = methods.get(receiver).method;
-  const userId = game.user?.id;
+  const user = game.user;
+  const userId = user?.id;
   const endpoint = stockEndpoint(picker);
 
+  // A direct field has no displayed listing to attest to storage semantics. Only
+  // the installed local browse implementation and an explicit custom grant qualify.
+  const browse = captured.browse;
+  function localProvider() {
+    return Stock && captured === configured && captured.browse === browse && browse === Stock.browse
+      && game.release?.generation === 14 && game.release.build === 371 && declared(Stock, Stock, "browse")
+      && permissionGetters.every(key => declared(Stock, Stock.prototype, key, true))
+      && (endpoint || typeof captured.ktx2CanUploadTo === "function");
+  }
+
   function canDispatch() {
-    if (game.user?.isGM !== true || game.user.id !== userId || game.user.can?.("FILES_UPLOAD") !== true
+    if (localData && (!game.ready || !localProvider() || game.user?.can?.("FILES_BROWSE") !== true)) return false;
+    if (game.user?.isGM !== true || game.user !== user || game.user.id !== userId || game.user.can?.("FILES_UPLOAD") !== true
       || picker.options?.allowUpload === false || picker.constructor !== captured
       || globalThis.CONFIG?.ux?.FilePicker !== configured || (separate && Stock.implementation !== receiver)) return false;
     for (const [owner, {method, parent}] of methods) {
@@ -173,6 +189,7 @@ export function nativeUploader(picker) {
   function canWrite(source, directory) {
     if (!canDispatch()) return false;
     const inPlace = picker.activeSource === source && picker.target === directory;
+    if (localData && (source !== "data" || !inPlace || !stockAllows(Stock, picker, source, directory))) return false;
     if (inPlace && picker.canUpload !== true) return false;
     return (!prepare || permitsDestination(picker, captured, source, directory, inPlace, endpoint))
       && permitsDestination(picker, receiver, source, directory, captured === receiver && inPlace, endpoint)
@@ -200,6 +217,7 @@ export function nativeUploader(picker) {
     // FilePicker.upload discards the HTTP status when it returns false.
     return normalizeReply(await reply);
   }
+  createSibling.canWrite = canWrite;
   createSibling.measured = Boolean(endpoint);
   return createSibling;
 }

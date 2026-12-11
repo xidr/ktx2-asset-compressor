@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import {test} from "node:test";
+import {join} from "node:path";
 import {fixture, loadInstalledFilePicker} from "./picker-fixture.mjs";
 import {chunk, webp, webpContainer} from "./texture-fixtures.mjs";
 
@@ -634,12 +635,6 @@ test("closing during encoding cancels once and a late worker reply cannot upload
 for (const held of ["render", "callback"]) {
   test(`stalled picker ${held} allows independent completion and Close after confirmation`, async t => {
     const {page} = await jobFixture(t);
-    await startDelayedUpload(page);
-    const close = page.getByRole("button", {name: "Close", exact: true});
-    await close.click();
-    assert.equal(await status(page).textContent(), "Uploading KTX2");
-    assert.deepEqual(await page.evaluate(() => [browses.length, selections.length]), [0, 0]);
-
     await page.evaluate(held => {
       const original = picker[held];
       picker[held] = async function (...args) {
@@ -648,8 +643,14 @@ for (const held of ["render", "callback"]) {
         throw Error("Late " + held + " failure");
       };
       window.listingError = held === "callback";
-      window.originalDialog = dialog;
     }, held);
+    await startDelayedUpload(page);
+    const close = page.getByRole("button", {name: "Close", exact: true});
+    await close.click();
+    assert.equal(await status(page).textContent(), "Uploading KTX2");
+    assert.deepEqual(await page.evaluate(() => [browses.length, selections.length]), [0, 0]);
+
+    await page.evaluate(() => { window.originalDialog = dialog; });
     const deadline = performance.now() + 1000;
     const remaining = () => Math.max(1, deadline - performance.now());
     await page.evaluate(() => answer("created"));
@@ -1208,15 +1209,15 @@ for (const outcome of ["confirm", "deny", "dismiss", "lost"]) {
 test("confirmed creation reports both stalled picker deadlines and ignores their late settlements", async t => {
   const {page} = await jobFixture(t);
   await page.clock.install();
-  await startDelayedUpload(page);
   await page.evaluate(() => {
     const render = picker.render;
     const select = picker.callback;
     const pending = new Promise(resolve => { window.releasePicker = resolve; });
     picker.render = async () => { await render(); await pending; };
     picker.callback = async (path, app) => { select(path, app); await pending; };
-    answer("created");
   });
+  await startDelayedUpload(page);
+  await page.evaluate(() => answer("created"));
   await page.waitForFunction(path => renders && fieldA.value === path, output);
   const saved = `Saved ${output} (0.000003 MB).`;
   assert.equal(await status(page).textContent(), saved);
@@ -1605,5 +1606,314 @@ for (const identical of [false, true]) {
     assert.equal(hash(files.get(source)), hash(first.input));
     assert.equal(hash(files.get(plain)), hash([41, 42]));
     assert.equal(files.size, identical ? 3 : 4);
+  });
+}
+
+async function tileJob(t, options) {
+  const job = await jobFixture(t, options);
+  const {page} = job;
+  await loadInstalledFilePicker(page, process.env.FOUNDRY_INSTALL);
+  await page.context().route("**/client/applications/elements/*.mjs", route => route.fulfill({
+    contentType: "text/javascript", path: join(process.env.FOUNDRY_INSTALL, new URL(route.request().url()).pathname)
+  }));
+  await page.evaluate(async ({source, directory}) => {
+    const Stock = foundry.applications.apps.FilePicker;
+    foundry.utils.isSubclass = (type, base) => type === base || type.prototype instanceof base;
+    foundry.utils.getRoute = path => "/foundry/" + path;
+    game.data = {files: {storages: ["data", "public"]}};
+    game.user.can = permission => ["FILES_BROWSE", "FILES_UPLOAD"].includes(permission);
+    game.modules = new Map();
+    window.CONST = {TEXTURE_FILE_EXTENSIONS: {webp: "image/webp"}, FILE_PICKER_PUBLIC_DIRS: ["icons"]};
+    window.tileListings = [];
+    game.socket = {emit(event, data, options, reply) {
+      tileListings.push([event, data, options]);
+      const respond = () => reply(window.listingReply ?? {target: directory, files: [source]});
+      if (window.holdTileBrowse) window.releaseBrowse = respond;
+      else respond();
+    }};
+    const upload = picker.constructor.upload;
+    class Provider extends Stock {
+      static ktx2CanUploadTo(source, target) { return !window.denyTile && source === "data" && target === directory; }
+      static upload(...args) { return upload(...args); }
+      // Exercise the real native Browse button and its callback without opening a second fixture app.
+      async browse() { window.nativeBrowses++; }
+      render() { window.nativePicker = this; }
+    }
+    CONFIG.ux.FilePicker = Provider;
+    window.nativeBrowses = 0;
+    window.tileChanges = [];
+    window.storedTexture = "maps/previous.webp";
+    for (const field of [fieldA, fieldB]) {
+      const form = field.form;
+      delete field.form;
+      delete field.value;
+      field.setAttribute("type", "texture");
+      field.setAttribute("value", field === fieldA ? storedTexture : "maps/B.webp");
+      const appearance = document.createElement("section");
+      appearance.dataset.tab = "appearance";
+      form.append(appearance);
+      appearance.append(field);
+    }
+    const {default: Field} = await import("/client/applications/elements/file-picker.mjs");
+    customElements.define(Field.tagName, Field);
+    window.persisted = storedTexture;
+    fieldA.value = source.slice("/foundry/".length);
+    fieldA.picker = picker;
+    fieldA.form.addEventListener("change", e => {
+      if (e.target === fieldA) tileChanges.push(fieldA.value);
+    });
+    window.sheetA = {form: fieldA.form, document: {texture: {src: storedTexture}}, isEditable: true, rendered: true};
+    window.sheetB = {form: fieldB.form, document: {texture: {src: fieldB.value}}, isEditable: true, rendered: true};
+    renderTile(sheetA);
+    renderTile(sheetB);
+  }, {source, directory});
+  return job;
+}
+
+const tileButton = page => page.locator("#tileA .ktx2-tile-action");
+
+for (const [locale, label, saved, changed] of [
+  ["en", "Convert to KTX2", `Saved ${output} (0.000003 MB).`, "The original field changed and was left as edited."],
+  ["ru", "Преобразовать в KTX2", `Сохранён файл ${output} (0,000003 МБ).`, "Исходное поле изменилось. В нём сохранено ваше значение."]
+]) {
+  test(`Tile Appearance uses the native ${locale} field, keyboard and receipt before Save`, installedPicker, async t => {
+    const {page, reads} = await tileJob(t, {locale});
+    const button = tileButton(page);
+    const input = page.locator("#tileA file-picker input");
+    await input.fill("maps/thumb.png");
+    assert.ok(await button.isDisabled());
+    await page.locator("#tileA file-picker button").click();
+    await page.evaluate(path => nativePicker.callback(path), source.slice("/foundry/".length));
+    await page.evaluate(() => { renderTile(sheetA); renderTile(sheetA); tileChanges.length = 0; });
+    assert.equal(await button.count(), 1);
+    assert.deepEqual(await button.evaluate(b => [b.type, b.textContent, b.previousElementSibling === fieldA]), ["button", label, true]);
+    assert.deepEqual(await page.evaluate(() => [tileListings.length, previews.length, tileSaves, nativeBrowses]), [0, 0, 0, 1]);
+    await button.press(locale === "en" ? "Enter" : "Space");
+    await ready(page);
+    assert.equal(await page.locator('dialog [data-path="source"]').textContent(), source);
+    assert.deepEqual(reads, ["http://fixture.test" + source]);
+    await convert(page);
+    await page.waitForFunction(() => window.workerReply);
+    await page.evaluate(() => workerReply());
+    await page.waitForFunction(() => uploads.length === 1);
+    if (locale === "ru") {
+      const raw = await input.inputValue();
+      await input.fill("maps/edit.webp");
+      await input.fill(raw);
+    }
+    const userChanges = await page.evaluate(() => [...tileChanges]);
+    await page.evaluate(async () => { answer("created"); await dialog.submission; });
+    assert.equal(await status(page).textContent(), locale === "ru" ? saved + " " + changed : saved);
+    assert.deepEqual(await page.evaluate(() => [tileChanges, fieldA.value, tileSaves, persisted, fieldB.value, nativeBrowses,
+      tileListings.length, browses.length, fieldA.picker === nativePicker, uploads.length]), [
+      locale === "en" ? [output] : userChanges, locale === "en" ? output : source.slice("/foundry/".length),
+      0, "maps/previous.webp", "maps/B.webp", 1, 1, 0, true, 1
+    ]);
+    if (locale === "en") {
+      await page.evaluate(() => fieldA.form.requestSubmit());
+      assert.deepEqual(await page.evaluate(() => [persisted, tileSaves]), [output, 1]);
+    }
+  });
+}
+
+test("Tile preflight ignores duplicate keyboard clicks, edits, close, replacement and older browse replies", installedPicker, async t => {
+  const {page, reads} = await tileJob(t);
+  await page.evaluate(() => { window.holdTileBrowse = true; });
+  const button = tileButton(page);
+  const fire = () => button.evaluate(b => { b.click(); b.dispatchEvent(new Event("click")); });
+  await fire();
+  assert.equal(await page.evaluate(() => tileListings.length), 1);
+  await page.evaluate(() => {
+    const original = fieldA.value;
+    window.firstReply = releaseBrowse;
+    fieldA.value = "maps/edit.webp";
+    fieldA.value = original;
+  });
+  await fire();
+  await page.evaluate(() => { firstReply(); closeTile(sheetA); releaseBrowse(); renderTile(sheetA); });
+  await fire();
+  await page.evaluate(() => {
+    const replacement = fieldA.cloneNode(false);
+    replacement.setAttribute("value", fieldA.value);
+    fieldA.replaceWith(replacement);
+    renderTile(sheetA);
+    releaseBrowse();
+  });
+  assert.deepEqual(await page.evaluate(() => [previews.length, workerRequests.length, uploads.length, tileListings.length]), [0, 0, 0, 3]);
+  assert.deepEqual(reads, []);
+  assert.equal(await button.count(), 1);
+  await page.evaluate(() => { game.user.isGM = false; renderTile(sheetA); renderTile(sheetB); });
+  assert.equal(await page.locator(".ktx2-tile-action").count(), 0);
+});
+
+test("a detached Tile opens its dialog in its own document and keeps the original picker", installedPicker, async t => {
+  const {page} = await tileJob(t);
+  const popupPromise = page.waitForEvent("popup");
+  await page.evaluate(() => {
+    const popup = window.open("about:blank");
+    popup.document.body.append(sheetA.form);
+    renderTile(sheetA);
+  });
+  const popup = await popupPromise;
+  const button = popup.getByRole("button", {name: "Convert to KTX2", exact: true});
+  await button.press("Space");
+  await popup.locator("dialog").waitFor();
+  assert.equal(await page.locator("dialog").count(), 0);
+  assert.deepEqual(await page.evaluate(() => [fieldA.picker === picker, nativeBrowses, tileListings.length]), [true, 0, 1]);
+  await popup.close();
+});
+
+test("Tile preflight reports denied permission, browse failures and exceptions before inspection", installedPicker, async t => {
+  const {page, reads} = await tileJob(t);
+  for (const cause of ["browse", "grant", "throw"]) {
+    await page.evaluate(cause => {
+      window.listingReply = cause === "browse" ? {error: "Denied"} : undefined;
+      window.denyTile = cause === "grant";
+      if (cause === "throw") game.user.can = () => { throw Error("unavailable"); };
+    }, cause);
+    await tileButton(page).click();
+    const reason = cause === "browse" ? "sourceUnavailable" : "writeUnavailable";
+    assert.equal(await page.getByRole("alert").last().textContent(), await page.evaluate(key =>
+      game.i18n.localize("ktx2-asset-compressor.tile." + key), reason));
+  }
+  assert.deepEqual(await page.evaluate(() => [uploads.length, previews.length, workerRequests.length]), [0, 0, 0]);
+  assert.deepEqual(reads, []);
+});
+
+for (const change of ["off", "replacement", "closed", "changed silently", "edit during encoding", "away and back", "denied", "mismatch", "missing", "lost",
+  "cancel", "permission revoked", "writer replaced", "late while open", "late after dismissal"]) {
+  test(`Tile completion preserves the origin and exact saved report for ${change}`, installedPicker, async t => {
+    const {page} = await tileJob(t);
+    if (change.startsWith("late")) await page.clock.install();
+    const saved = `Saved ${output} (0.000003 MB).`;
+    await tileButton(page).click();
+    await ready(page);
+    if (change === "away and back") await page.evaluate(() => {
+      const original = fieldA.value;
+      fieldA.value = "maps/edited.webp";
+      fieldA.value = original;
+    });
+    if (change === "off") await page.locator('dialog input[name="useField"]').uncheck();
+    await convert(page);
+    await page.waitForFunction(() => window.workerReply);
+    if (change === "cancel") {
+      await page.locator('dialog [data-action="dismiss"]').click();
+      await page.evaluate(() => workerReply());
+    } else {
+      await page.evaluate(change => {
+        if (change === "permission revoked") window.denyTile = true;
+        if (change === "writer replaced") CONFIG.ux.FilePicker = foundry.applications.apps.FilePicker;
+        if (change === "edit during encoding") fieldA.value = "maps/edited.webp";
+        workerReply();
+      }, change);
+      if (["permission revoked", "writer replaced"].includes(change)) await waitForStage(page, "Upload rejected.");
+      else {
+        await page.waitForFunction(() => uploads.length === 1);
+        await page.evaluate(change => {
+          if (change === "replacement") {
+            const replacement = fieldA.cloneNode(false);
+            replacement.setAttribute("value", "maps/replacement.webp");
+            fieldA.replaceWith(replacement);
+            renderTile(sheetA);
+          }
+          if (change === "closed") {
+            closeTile(sheetA);
+            sheetA.form.remove();
+            const reopened = sheetA.form.cloneNode(true);
+            reopened.querySelector("file-picker").setAttribute("value", storedTexture);
+            document.body.append(reopened);
+            renderTile({...sheetA, form: reopened});
+          }
+          if (change === "changed silently") fieldA._setValue("maps/edited.webp");
+          if (change.startsWith("late")) return answer("silent");
+          answer(["denied", "mismatch", "missing", "lost"].includes(change) ? change : "created");
+        }, change);
+        if (change.startsWith("late")) {
+          await page.clock.fastForward(121_000);
+          if (change === "late after dismissal") {
+            await page.locator('dialog [data-action="dismiss"]').click();
+          }
+          await page.evaluate(() => confirmLate());
+        }
+        await page.evaluate(() => dialog.submission);
+        if (["off", "replacement", "closed", "changed silently", "edit during encoding", "away and back", "late while open"].includes(change)) {
+          const note = ["replacement", "closed"].includes(change) ? " The original field is unavailable."
+            : ["changed silently", "edit during encoding", "away and back"].includes(change) ? " The original field changed and was left as edited." : "";
+          assert.equal(await status(page).textContent(), saved + note);
+        } else if (["missing", "mismatch", "lost"].includes(change)) assert.match(await status(page).textContent(), /Creation unconfirmed/);
+        else if (change === "denied") assert.match(await status(page).textContent(), /Upload rejected/);
+      }
+    }
+    const dispatched = !["cancel", "permission revoked", "writer replaced"].includes(change);
+    const expectedChanges = change === "late while open" ? [output] : change === "edit during encoding" ? ["maps/edited.webp"] : [];
+    if (change === "away and back") {
+      const original = source.slice("/foundry/".length);
+      expectedChanges.push("maps/edited.webp", original);
+      assert.equal(await page.evaluate(() => fieldA.value), original);
+    }
+    if (["closed", "replacement"].includes(change)) {
+      assert.equal(await page.locator("#tileA file-picker").evaluate(field => field.value),
+        change === "closed" ? "maps/previous.webp" : "maps/replacement.webp");
+    }
+    assert.deepEqual(await page.evaluate(() => [uploads.length, tileChanges, fieldB.value, tileSaves, persisted]),
+      [Number(dispatched), expectedChanges, "maps/B.webp", 0, "maps/previous.webp"]);
+  });
+}
+
+for (const entry of ["Tile", "row"]) {
+  test(`two ${entry} dialogs confirming in reverse order preserve the first applied edit`, entry === "Tile" ? installedPicker : {}, async t => {
+    const {page} = entry === "Tile" ? await tileJob(t) : await jobFixture(t);
+    const ids = [uuid, "09f71ed5-46fa-43b6-84d0-ce15055b21cb"];
+    const applied = output.replace(uuid, ids[1]);
+    for (const [i, id] of ids.entries()) {
+      await page.evaluate(id => { crypto.randomUUID = () => id; window.workerReply = undefined; }, id);
+      if (entry === "Tile") await tileButton(page).click();
+      else await open(page);
+      await page.locator('dialog [data-action="convert"]').nth(i).click();
+      await page.waitForFunction(() => window.workerReply);
+      await page.evaluate(() => workerReply());
+      await page.waitForFunction(count => uploads.length === count, i + 1);
+      if (i === 0) await page.evaluate(() => { window.firstAnswer = answer; window.firstDialog = dialog; });
+    }
+    assert.deepEqual(await page.evaluate(() => uploads.map(u => u.destination.path)), [output, applied]);
+    await page.evaluate(async () => { answer("created"); await dialog.submission; });
+    assert.equal(await page.evaluate(() => fieldA.value), applied);
+    if (entry === "row") assert.deepEqual(await page.evaluate(() => picker.result.files), [source, plain, applied]);
+    await page.evaluate(async () => { firstAnswer("created"); await firstDialog.submission; });
+    assert.deepEqual(await status(page).allTextContents(), [
+      `Saved ${output} (0.000003 MB). The original field changed and was left as edited.`,
+      `Saved ${applied} (0.000003 MB).`
+    ]);
+    assert.deepEqual(await page.evaluate(() => [fieldA.value, window.tileChanges ?? selections, uploads.length, tileSaves]),
+      [applied, [applied], 2, 0]);
+    if (entry === "row") {
+      assert.deepEqual(await page.evaluate(() => [browses.map(b => [b.source, b.target]), renders, picker.result.files]),
+        [[["data", directory], ["data", directory]], 2, [source, plain, applied, output]]);
+    }
+  });
+}
+
+for (const change of ["unchanged", "away and back", "silent edit"]) {
+  test(`row selection compares the original field value independently of the clicked WebP for ${change}`, async t => {
+    const {page} = await jobFixture(t);
+    await page.evaluate(() => { fieldA.value = "maps/other.webp"; });
+    await startDelayedUpload(page);
+    await page.evaluate(async change => {
+      if (change === "away and back") {
+        for (const value of ["maps/edit.webp", "maps/other.webp"]) {
+          fieldA.value = value;
+          fieldA.dispatchEvent(new Event("input", {bubbles: true}));
+        }
+      }
+      if (change === "silent edit") fieldA.value = "maps/new.webp";
+      answer("created");
+      await dialog.submission;
+    }, change);
+    assert.deepEqual(await page.evaluate(() => [selections, fieldA.value, browses.length, renders, uploads.length]), [
+      change === "unchanged" ? [output] : [], change === "unchanged" ? output : change === "silent edit" ? "maps/new.webp" : "maps/other.webp",
+      1, 1, 1
+    ]);
+    assert.equal(await status(page).textContent(), `Saved ${output} (0.000003 MB).`
+      + (change === "unchanged" ? "" : " The original field changed and was left as edited."));
   });
 }

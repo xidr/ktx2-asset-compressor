@@ -51,9 +51,9 @@ test("capture the original picker and binding, handle two tile sheets and a stan
     const {renderPicker} = await import("/scripts/file-picker.mjs");
     const result = [];
     renderPicker(picker, picker.element, context => {
-      const {path, name, directory, source, binding} = context;
-      result.push({path, name, directory, source, samePicker: context.picker === picker,
-        field: binding?.field === fieldA, form: binding?.form === fieldA.form, unbound: binding === null});
+      const {path, name, directory, source, hasField} = context;
+      result.push({path, name, directory, source, sameDocument: context.document === picker.element.ownerDocument, hasField});
+      context.dispose();
     });
     const button = picker.element.querySelector('[data-name="An Inn.WeBp"] button');
     button.click();
@@ -61,10 +61,10 @@ test("capture the original picker and binding, handle two tile sheets and a stan
     button.click();
     return result;
   });
-  const expected = {path: readPath, name: "An Inn.WeBp", directory: "maps", source: "data", samePicker: true};
+  const expected = {path: readPath, name: "An Inn.WeBp", directory: "maps", source: "data", sameDocument: true};
   assert.deepEqual(contexts, [
-    {...expected, field: true, form: true, unbound: false},
-    {...expected, field: false, form: false, unbound: true}
+    {...expected, hasField: true},
+    {...expected, hasField: false}
   ]);
 });
 
@@ -77,8 +77,9 @@ test("detaching tile A keeps its picker bound to A while tile B stays open", asy
     try {
       detached.document.body.append(originalForm);
       const handoffs = [];
-      renderPicker(picker, picker.element, ({binding}) => {
-        handoffs.push(binding ? [binding.field === fieldA, binding.form === originalForm] : null);
+      renderPicker(picker, picker.element, context => {
+        handoffs.push(context.hasField);
+        context.dispose();
       });
       const action = picker.element.querySelector(".ktx2-picker-action");
       action.click();
@@ -91,7 +92,7 @@ test("detaching tile A keeps its picker bound to A while tile B stays open", asy
       detached.close();
     }
   });
-  assert.deepEqual(observed, {handoffs: [[true, true], null], tileAInPopup: true, tileBStillOpen: true});
+  assert.deepEqual(observed, {handoffs: [true, false], tileAInPopup: true, tileBStillOpen: true});
 });
 
 test("a picker cannot acquire a replacement field or form after its first render", async t => {
@@ -103,8 +104,9 @@ test("a picker cannot acquire a replacement field or form after its first render
     const direct = {...picker, field: input};
     const standalone = {...picker};
     const handoffs = [];
-    const render = app => renderPicker(app, app.element, ({binding}) => {
-      handoffs.push(binding ? [binding.field === input, binding.form === fieldA.form] : null);
+    const render = app => renderPicker(app, app.element, context => {
+      handoffs.push(context.hasField);
+      context.dispose();
     });
     const activate = () => picker.element.querySelector(".ktx2-picker-action").click();
     render(direct);
@@ -120,7 +122,7 @@ test("a picker cannot acquire a replacement field or form after its first render
     activate();
     return handoffs;
   });
-  assert.deepEqual(results, [[true, true], null, null, null]);
+  assert.deepEqual(results, [true, false, false, false]);
 });
 
 test("ineligible views remove controls and stale activation rechecks the current view", async t => {

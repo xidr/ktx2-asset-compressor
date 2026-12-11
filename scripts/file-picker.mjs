@@ -1,3 +1,4 @@
+import {editableField, guardField} from "./field-guard.mjs";
 import {waitForReply} from "./wait-for-reply.mjs";
 
 const FILE_ROW = 'section[data-files] .files-list > li[data-file][data-action="pickFile"][data-path][data-name]';
@@ -27,12 +28,12 @@ function liveBinding(picker) {
   const binding = originalBindings.get(picker);
   if (!binding) return null;
   const {field, form, direct} = binding;
-  if (!field.isConnected || !form.isConnected || field.form !== form || field.ownerDocument.defaultView?.closed !== false) return null;
+  if (!editableField(field, form)) return null;
 
   const samePicker = direct
     ? picker.field === field && currentDirectBindings.get(field) === binding
     : !picker.field && field.picker === picker;
-  return samePicker ? {field, form} : null;
+  return samePicker ? binding : null;
 }
 
 export function renderPicker(picker, element, openDialog) {
@@ -65,7 +66,15 @@ export function renderPicker(picker, element, openDialog) {
         || !element.contains(row) || row.dataset.path !== path || row.dataset.name !== name) return;
 
       button.focus({preventScroll: true});
-      openDialog({path, name, source, directory, picker, binding: liveBinding(picker)});
+      const binding = liveBinding(picker);
+      const callback = picker.callback;
+      const guard = binding && guardField(binding.field, binding.form, () => liveBinding(picker) === binding
+        && picker.callback === callback && (binding.direct || typeof callback === "function"));
+      openDialog({
+        path, name, source, directory, document, hasField: Boolean(binding), dispose: () => guard?.dispose(),
+        finish: (path, useField, report) => finishInPicker({picker, source, directory}, useField, report,
+          () => guard ? guard.apply(() => selectFile(picker, path, callback)) : {status: "unavailable"})
+      });
     });
     row.prepend(button);
   }
@@ -98,20 +107,17 @@ async function refreshListing({picker, source, directory}, isPending) {
   return {status: current() && picker.result === result ? "refreshed" : "unavailable"};
 }
 
-async function applyField({picker, binding}, path) {
-  const live = liveBinding(picker);
-  if (!binding || live?.field !== binding.field || live.form !== binding.form) return {status: "unavailable"};
+function selectFile(picker, path, callback) {
   // Mirror the native FilePicker submit operation for fromButton and <file-picker>.
-  if (picker.field) {
-    picker.field.value = path;
-    picker.field.dispatchEvent(new Event("change", {bubbles: true, cancelable: true}));
+  const field = picker.field;
+  if (field) {
+    field.value = path;
+    field.dispatchEvent(new field.ownerDocument.defaultView.Event("change", {bubbles: true, cancelable: true}));
   }
-  if (picker.callback) await picker.callback(path, picker);
-  else if (!picker.field) return {status: "unavailable"};
-  return {status: "applied"};
+  return callback?.call(picker, path, picker);
 }
 
-export async function finishInPicker(context, path, useField, report = () => {}) {
+async function finishInPicker(context, useField, report, apply) {
   async function followUp(operation, request) {
     const outcome = await waitForReply(PICKER_REPLY_MS, request)
       .catch(error => ({status: "failed", reason: error?.message || String(error)}));
@@ -120,7 +126,7 @@ export async function finishInPicker(context, path, useField, report = () => {})
   }
   const [listing, field] = await Promise.all([
     followUp("listing", isPending => refreshListing(context, isPending)),
-    followUp("field", () => useField ? applyField(context, path) : {status: "skipped"})
+    followUp("field", () => useField ? apply() : {status: "skipped"})
   ]);
   return {listing, field};
 }

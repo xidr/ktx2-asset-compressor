@@ -15,7 +15,7 @@
       "mipmaps": "Mipmaps",
       "mipmapsHint": "Adds smaller texture levels for zoomed-out views. They reduce shimmer and increase file size.",
       "useField": "Use it in the current field",
-      "useFieldHint": "On confirmed save, fills the field that opened this picker. Save the tile to keep the change.",
+      "useFieldHint": "On confirmed save, fills the original field if it is still unchanged. Save the tile to keep the change.",
       "noField": "This picker has no associated field.",
       "restore": "Restore defaults",
       "preferenceError": "Could not save your conversion preferences.",
@@ -57,7 +57,12 @@
       "pickerSilent": "The picker has not reported back for two minutes.",
       "dismissUpload": "Keep waiting or close this dialog. Closing stops observation and cannot undo the upload.",
       "compactStartup": "Compact could not start Zstandard. No file was uploaded.",
-      "compactInvalid": "Compact encoding failed verification. No file was uploaded."
+      "compactInvalid": "Compact encoding failed verification. No file was uploaded.",
+      "fieldChanged": "The original field changed and was left as edited."
+    },
+    "tile": {
+      "sourceUnavailable": "Could not verify this WebP in its User Data folder.",
+      "writeUnavailable": "Could not verify upload permission for this User Data folder."
     }
   }
 }

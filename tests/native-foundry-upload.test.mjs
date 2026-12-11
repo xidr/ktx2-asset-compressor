@@ -346,6 +346,10 @@ test("slow native upload advances for over two minutes and confirms the 208.3 Mi
   const job = await openPicker(t, world, {role: CONST.USER_ROLES.GAMEMASTER, id: "slowGM", captureBody: false});
   const {page} = job;
   await page.evaluate(() => {
+    // The row captures the callback identity when preview opens the dialog.
+    window.fieldCalls = 0;
+    const apply = picker.callback;
+    picker.callback = (...args) => { ++window.fieldCalls; return apply(...args); };
     window.Worker = class extends Worker {
       constructor(...args) {
         super(...args);
@@ -372,9 +376,6 @@ test("slow native upload advances for over two minutes and confirms the 208.3 Mi
       const message = status.textContent;
       if (message !== stages.at(-1)?.message) stages.push({message, time: performance.now(), field: fieldA.value});
     }).observe(status, {childList: true, subtree: true});
-    window.fieldCalls = 0;
-    const apply = picker.callback;
-    picker.callback = (...args) => { ++window.fieldCalls; return apply(...args); };
   });
   // Release DevTools interception before sending. The proxy also serves the
   // worker's final lazy script import; the encoder and network use real clocks.

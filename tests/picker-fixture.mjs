@@ -169,6 +169,8 @@ export async function fixture(t, {mode = "details", locale = "en", isGM = true, 
       if (row) window.selected = row.dataset.path;
     });
     element.querySelectorAll("[data-file]").forEach(row => row.addEventListener("dragstart", () => window.drags++));
+    window.renderTile = sheet => hooks.get("renderTileConfig")(sheet, sheet.form);
+    window.closeTile = sheet => hooks.get("closeTileConfig")(sheet);
     window.render = (app = picker) => hooks.get("renderFilePicker")(app, app.element);
     render();
   }, {manifest, mode, strings, locale, isGM, readPath});

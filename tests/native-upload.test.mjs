@@ -5,6 +5,7 @@ import {join} from "node:path";
 import {test} from "node:test";
 import {setImmediate as nextTurn} from "node:timers/promises";
 import {queryObjects} from "node:v8";
+import {resolveTileSource} from "../scripts/tile-source.mjs";
 import {nativeUploader} from "../scripts/native-upload.mjs";
 import {foundryWorld, postToFoundry} from "./foundry-world-fixture.mjs";
 
@@ -300,7 +301,7 @@ async function installedFilePicker() {
   const source = await readFile(join(process.env.FOUNDRY_INSTALL, "client/applications/apps/file-picker.mjs"), "utf8");
   // Load the installed class body without Foundry's application/DOM imports.
   return new Function("ApplicationV2", "HandlebarsApplicationMixin", "SearchFilter", "FILE_PICKER_PUBLIC_DIRS",
-    source.replace(/^import .*?;$/gm, "").replace("export default class", "return class"))(class {}, base => base, class {}, []);
+    source.replace(/^import .*?;$/gm, "").replace("export default class", "return class"))(class { constructor(options) { this.options = options; } }, base => base, class {}, ["icons"]);
 }
 
 test("installed promise fallback leaves every bare false unconfirmed", {
@@ -726,3 +727,130 @@ test("installed root and prefixed routes accept the adapter multipart for a sign
     assert.deepEqual(await readFile(join(world.data, destination.path)), Buffer.from(bytes));
   }
 });
+
+test("Tile preflight proves local membership and the actual destination grant with the installed picker",
+  {skip: !process.env.FOUNDRY_INSTALL}, async t => {
+    const Stock = await installedFilePicker();
+    const directory = "maps/GM%20Assets/%2520";
+    const current = "maps/GM Assets/%2520/My%25Map.WeBp";
+    const member = directory + "/My%25Map.WeBp";
+    const upload = {source: "data", directory, filename: "result.ktx2", path: directory + "/result.ktx2"};
+    function setup() {
+      const {requests} = environment(Stock);
+      globalThis.CONST = {FILE_PICKER_PUBLIC_DIRS: ["icons"], IMAGE_FILE_EXTENSIONS: {webp: "image/webp"}};
+      foundry.utils.isSubclass = (type, base) => type === base || type.prototype instanceof base;
+      foundry.utils.encodeURL = path => path.split("/").map(encodeURIComponent).join("/");
+      Object.assign(game, {ready: true, data: {files: {storages: ["data", "public"]}},
+        world: {id: "current"}, modules: new Map()});
+      const listings = [];
+      game.socket = {emit(event, data, options, reply) {
+        listings.push([event, data, options]);
+        reply({target: directory, files: [member]});
+      }};
+      return {requests, listings};
+    }
+    const resolve = (path = current, allowUpload = true) =>
+      resolveTileSource(path, "image", allowUpload, new AbortController().signal);
+
+    await t.test("relative and route-prefixed listings preserve literal escapes and exact returned URLs", async () => {
+      for (const prefix of ["", "/foundry"]) {
+        for (const listed of [member, prefix + "/" + member]) {
+          const {requests} = setup();
+          const calls = [];
+          foundry.utils.getRoute = path => prefix + "/" + path;
+          game.socket.emit = (event, data, options, reply) => {
+            calls.push([event, data, options]);
+            reply({target: directory, files: ["elsewhere/My%25Map.WeBp", listed]});
+          };
+          const result = await resolve();
+          assert.deepEqual([result.path, result.name, result.source, result.directory, result.createSibling?.measured],
+            [listed, "My%Map.WeBp", "data", directory, true]);
+          assert.deepEqual(calls, [["manageFiles", {action: "browseFiles", storage: "data", target: directory}, {wildcard: false}]]);
+          assert.deepEqual(requests, []);
+        }
+      }
+    });
+
+    await t.test("absolute, public, pattern, ambiguous and non-writable paths fail before browse", async () => {
+      const {requests, listings} = setup();
+      for (const path of ["", "map.png", "/maps/a.webp", "//host/a.webp", "https://host/a.webp", "s3://bucket/a.webp",
+        "data:text.webp", "https%3Ahost/a.webp", "icons/a.webp", "%69cons/a.webp", "maps/a%2Fb.webp", "maps/%5Cb.webp",
+        "maps/%2e%2e/a.webp", "maps/./a.webp", "maps//a.webp", "maps/a%3Fb.webp", "maps/a.webp#x", "maps/a%z.webp",
+        "maps/%00x.webp", "maps/*.webp", "maps/{a,b}.webp", "maps/[ab].webp", "maps/@(a).webp", "a.webp",
+        "%6dodules/private/a.webp", "systems/a.webp", "worlds/other/a.webp"]) assert.ok((await resolve(path)).error, path);
+      assert.ok((await resolve(current, false)).error);
+      for (const denied of ["FILES_BROWSE", "FILES_UPLOAD"]) {
+        game.user.can = perm => perm !== denied;
+        assert.ok((await resolve()).error);
+      }
+      game.user.isGM = false;
+      assert.ok((await resolve()).error);
+      assert.deepEqual([requests, listings], [[], []]);
+    });
+
+    await t.test("missing, duplicate, wrong directory, remote and failed listings never return a writer", async () => {
+      const {requests} = setup();
+      for (const listing of [{target: directory, files: []}, {target: directory, files: [member, "/foundry/" + member]},
+        {target: "", files: [member]}, {target: "maps/other", files: [member]}, {target: directory, files: {}},
+        {target: directory, files: ["other/My%25Map.WeBp", "//cdn/" + member, "https://other/" + member]},
+        {error: "permission denied"}]) {
+        game.socket.emit = (_event, _data, _options, reply) => reply(listing);
+        assert.equal((await resolve()).error, "sourceUnavailable");
+      }
+      assert.deepEqual(requests, []);
+    });
+
+    await t.test("custom writer needs known local browse and explicit grant at preflight and dispatch", async () => {
+      for (const change of ["none", "class", "method", "grant", "grant throws", "GM", "browse permission"]) {
+        const {requests} = setup();
+        const calls = [];
+        class Custom extends Stock {
+          static ktx2CanUploadTo(source, folder) { return source === "data" && folder === directory; }
+          static upload(...args) { calls.push(args); return {status: "success", path: upload.path}; }
+        }
+        CONFIG.ux.FilePicker = Custom;
+        const {createSibling} = await resolve();
+        assert.equal(typeof createSibling, "function");
+        assert.deepEqual(calls, []);
+        if (change === "class") CONFIG.ux.FilePicker = Stock;
+        if (change === "method") Custom.upload = () => assert.fail();
+        if (change === "grant") Custom.ktx2CanUploadTo = () => false;
+        if (change === "grant throws") Custom.ktx2CanUploadTo = () => { throw Error("permission unavailable"); };
+        if (change === "GM") game.user = {...game.user};
+        if (change === "browse permission") game.user.can = key => key !== "FILES_BROWSE";
+        assert.equal((await createSibling(upload, bytes)).status, change === "none" ? "created" : "rejected");
+        assert.equal(calls.length, change === "none" ? 1 : 0);
+        assert.deepEqual(requests, []);
+      }
+      const {listings} = setup();
+      for (const unsupported of [class extends Stock {}, class extends Stock {
+        static browse() { throw Error("unknown storage"); }
+        static ktx2CanUploadTo() { return true; }
+      }, class {}, class extends Stock { static ktx2CanUploadTo() { return false; } }]) {
+        CONFIG.ux.FilePicker = unsupported;
+        assert.equal((await resolve()).error, "writeUnavailable");
+        assert.equal(CONFIG.ux.FilePicker, unsupported);
+      }
+      CONFIG.ux.FilePicker = class extends Stock {
+        get canUpload() { return true; }
+        static ktx2CanUploadTo() { return true; }
+      };
+      assert.equal((await resolve("modules/private/tile.webp")).error, "writeUnavailable");
+      assert.deepEqual(listings, []);
+    });
+    await t.test("writer changed while awaiting static browse and abandoned replies cannot open a dialog", async () => {
+      setup();
+      let reply;
+      game.socket.emit = (_event, _data, _options, callback) => { reply = callback; };
+      const pending = resolve();
+      CONFIG.ux.FilePicker = class extends Stock {};
+      reply({target: directory, files: [member]});
+      assert.equal((await pending).error, "writeUnavailable");
+      CONFIG.ux.FilePicker = Stock;
+      const controller = new AbortController();
+      const abandoned = resolveTileSource(current, "image", true, controller.signal);
+      controller.abort();
+      await assert.rejects(abandoned, {name: "AbortError"});
+      reply({target: directory, files: [member]});
+    });
+  });

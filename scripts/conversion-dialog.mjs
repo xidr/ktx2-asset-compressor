@@ -1,5 +1,4 @@
 import {inspectWebP} from "./encoder.mjs";
-import {finishInPicker} from "./file-picker.mjs";
 import {prepareDestination, supportsUploadFilename} from "./native-upload.mjs";
 import {DEFAULT_OPTIONS, readPreferences, savePreferences} from "./preferences.mjs";
 import {bindSettingHints} from "./setting-hints.mjs";
@@ -80,7 +79,7 @@ function dialogContent(document, context, sibling, uploadWarning) {
   }
   content.querySelector('[data-path="source"]').textContent = context.path;
   content.querySelector('[data-path="sibling"]').textContent = sibling;
-  if (context.binding) content.querySelector('[data-label="noField"]').remove();
+  if (context.hasField) content.querySelector('[data-label="noField"]').remove();
   return content;
 }
 
@@ -102,7 +101,6 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   #canDismissUpload = false;
 
   constructor(context, {createSibling} = {}) {
-    const {picker} = context;
     const destination = prepareDestination(context);
     let uploadWarning;
     if (!supportsUploadFilename(destination.filename)) uploadWarning = "unsupportedFilename";
@@ -111,7 +109,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     if (!blocked && !createSibling.measured) uploadWarning = "progressUnavailable";
     super({
       window: {title: "ktx2-asset-compressor.picker.convert"},
-      content: dialogContent(picker.element.ownerDocument, context, decodeURIComponent(destination.path), uploadWarning),
+      content: dialogContent(context.document, context, decodeURIComponent(destination.path), uploadWarning),
       buttons: [
         {action: "convert", label: prefix + "convert", disabled: true},
         {action: "dismiss", label: "APPLICATION.ACTIONS.Close", type: "button"}
@@ -120,6 +118,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     this.#context = context;
     this.#destination = destination;
     this.#create = blocked ? undefined : createSibling;
+    if (blocked) context.dispose();
     this.addEventListener("render", () => this.#bindOptions());
   }
 
@@ -141,7 +140,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     });
     mipmaps.addEventListener("change", () => change({mipmaps: mipmaps.checked}));
     useField.addEventListener("change", () => {
-      if (this.#context.binding) change({useField: useField.checked});
+      if (this.#context.hasField) change({useField: useField.checked});
     });
     restore.addEventListener("click", () => {
       if (restore.disabled) return;
@@ -198,9 +197,9 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       preset.value = this.#effectivePreset;
     }
     mipmaps.checked = this.#options.mipmaps;
-    useField.checked = Boolean(this.#context.binding && this.#options.useField);
+    useField.checked = Boolean(this.#context.hasField && this.#options.useField);
     preset.disabled = mipmaps.disabled = restore.disabled = locked;
-    useField.disabled = locked || !this.#context.binding;
+    useField.disabled = locked || !this.#context.hasField;
     this.#hints.update(this.#presetReason);
     form.querySelector('[data-action="convert"]').disabled = this.#stage !== "ready";
     form.querySelector('[role="status"]').textContent = this.#message;
@@ -259,6 +258,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
         job.close();
         this.#controller = undefined;
         this.#stage = "size-rejected";
+        this.#context.dispose();
         this.#presetReason = reason === "outside-strip-bounds"
           ? format("outsideStripBounds", {width, height, ...stripBounds})
           : format("aboveSinglePassLimit", {width, height, singlePassPixelLimit});
@@ -266,6 +266,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       }
     } catch (error) {
       if (signal.aborted) return;
+      this.#context.dispose();
       this.#message = this.#failure(error);
       this.#controller = undefined;
       this.#stage = "done";
@@ -283,8 +284,9 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     const options = {
       preset: this.#effectivePreset,
       mipmaps: this.#options.mipmaps,
-      useField: Boolean(this.#context.binding && this.#options.useField)
+      useField: Boolean(this.#context.hasField && this.#options.useField)
     };
+    if (!options.useField) this.#context.dispose();
     const controller = this.#controller;
     const {signal} = controller;
     let savedPath;
@@ -328,6 +330,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       return;
     } finally {
       clearTimeout(this.#uploadTimer);
+      if (!savedPath) this.#context.dispose();
       this.#job = undefined;
       this.#controller = undefined;
       if (!signal.aborted) {
@@ -337,17 +340,17 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       }
     }
 
-    // The matching acknowledgement has been displayed. Each picker outcome belongs to this dialog.
     const saved = this.#message;
     const notes = {};
-    await finishInPicker(this.#context, savedPath, options.useField, (operation, outcome) => {
+    await this.#context.finish(savedPath, options.useField, (operation, outcome) => {
       if (this.#stage === "closed") return;
       if (outcome.status === "unavailable") notes[operation] = label(operation + "Unavailable");
+      else if (outcome.status === "changed") notes.field = label("fieldChanged");
       else if (outcome.status === "failed") notes[operation] = format(operation + "Failed", {reason: outcome.reason});
       else return;
       this.#message = [saved, notes.listing, notes.field].filter(Boolean).join(" ");
       this.#display();
-    });
+    }).finally(() => this.#context.dispose());
   }
 
   #upload(bytes, signal) {
@@ -399,6 +402,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     clearTimeout(this.#uploadTimer);
     const cancelled = ["reading", "checking", "encoding", "preparingUpload"].includes(this.#stage);
     this.#stage = "closed";
+    this.#context.dispose();
     this.#controller?.abort();
     this.#controller = undefined;
     this.#job = undefined;
@@ -408,8 +412,13 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
   }
 }
 
-export function openConversionDialog(context, services) {
-  return new ConversionDialog(context, services).render({
-    force: true, window: {windowId: context.picker.element.ownerDocument.defaultView.id}
-  });
+export async function openConversionDialog(context, services) {
+  try {
+    return await new ConversionDialog(context, services).render({
+      force: true, window: {windowId: context.document.defaultView.id}
+    });
+  } catch (error) {
+    context.dispose();
+    throw error;
+  }
 }
