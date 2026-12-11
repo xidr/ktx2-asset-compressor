@@ -1,4 +1,4 @@
 model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
-model_auto_compact_token_limit = 80000
+model_auto_compact_token_limit = 128000
 sandbox_mode = "read-only"

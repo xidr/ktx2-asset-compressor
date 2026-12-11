@@ -74,10 +74,10 @@ checkout path, exact branch, assigned plan steps, and applicable checks.
 | Architect | GPT-6.2 Astra high | 128k | Decide ownership and shared contracts. Use Sol high to document existing behavior. |
 | Planner | GPT-6.2 Sol high | 128k | Plan against known behavior. Start with Astra high when discovering the affected callers is the hard part. |
 | Routine builder | GPT-6.2 Sol high | 128k | Follow a local precedent with direct checks. |
-| Standard builder | GPT-6.2 Sol high | 80k | Implement across components within agreed contracts. |
+| Standard builder | GPT-6.2 Sol high | 128k | Implement across components within agreed contracts. |
 | Difficult builder | GPT-6.2 Astra high | 80k | Handle design, compatibility, concurrency, migration, or partial failure. |
-| Routine reviewer | GPT-6.2 Sol high | 80k | Check a local behavior against its precedent and regression coverage. |
-| Standard reviewer | GPT-6.2 Sol high | 80k | Trace established contracts across affected components and callers. |
+| Routine reviewer | GPT-6.2 Sol high | 128k | Check a local behavior against its precedent and regression coverage. |
+| Standard reviewer | GPT-6.2 Sol high | 128k | Trace established contracts across affected components and callers. |
 | Difficult reviewer | GPT-6.2 Astra high | 80k | Examine shared contracts, timing, persistent state, and recovery where they can break. |
 
 The project default starts a planner on Sol high. For a planner investigating uncertain caller impact, start the chat with `codex -m gpt-6.2-astra`. Start an architect in a separate chat using the [architect command](AGENTS.md#commands). For architecture documentation, select Sol high in that chat. Native children inherit the planner's 128k compaction threshold. The legacy `reviewer` name remains available for existing briefs.
