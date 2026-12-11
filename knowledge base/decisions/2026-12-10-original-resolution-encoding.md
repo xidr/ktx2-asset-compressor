@@ -9,7 +9,7 @@ tags: [architecture, encoder, conversion, preferences]
 
 # Original-resolution WebP conversion by encoder capability
 
-The [current strip conversion decision](2026-12-10-full-resolution-strip-conversion.md) supersedes the publication condition in Consequences. The worker routing and per-file preset rules below still apply.
+The [current strip conversion decision](2026-12-10-full-resolution-strip-conversion.md) supersedes the publication condition in Consequences. The worker routing still applies. The [Compact decision](2026-12-11-compact-default-and-size-estimate.md) updates the presets available on each route.
 
 ## Context
 

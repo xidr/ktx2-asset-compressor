@@ -111,7 +111,7 @@ The live pilot exercises the deployed module in the designated GURPS world. The 
 
 | Scenario | Expected result |
 |---|---|
-| GM opens the dialog, changes options, then restores defaults | Initially and after restore, ETC1S is selected, mipmaps and field use are checked, and UASTC is available. Edits persist after closing before Convert and apply only to that GM in that world. |
+| GM opens the dialog, changes options, then restores defaults | On first use and after restore, Compact is selected and mipmaps and field use are checked. ETC1S is available on the single-pass route. Opening a strip-only file preserves a saved ETC1S choice for the next eligible file. Edits persist after closing before Convert and apply only to that GM in that world. |
 | GM converts a transparent static WebP | The refreshed picker lists both files. The reported path and byte count match the saved KTX2. Existing tiles still reference their original images. |
 | GM converts with the field option checked, saves the tile, then a player reopens the scene | The tile stores the saved KTX2 path. Both clients see the expected dimensions, orientation and transparency. The player can use the scene and has no conversion action. |
 | GM converts with the field option cleared | The KTX2 is available in User Data and the tile field retains its previous value. |

@@ -2,12 +2,14 @@
 title: Conversion presets and preference scope
 date: 2026-12-09
 status: replaced in part
-replaced_by: "2026-12-10-original-resolution-encoding.md"
-replaced_part: "Both presets are available when the active encoder can encode the file in one pass. Larger qualified files use UASTC for that conversion."
+replaced_by: "2026-12-11-compact-default-and-size-estimate.md"
+replaced_part: "First-use and restored preset, menu choices and the effective strip preset. Preference scope, deliberate edits and checkbox defaults still apply."
 tags: [architecture, encoder, preferences]
 ---
 
 # Conversion presets and preference scope
+
+The [original routing decision](2026-12-10-original-resolution-encoding.md) introduced per-file overrides. The [Compact decision](2026-12-11-compact-default-and-size-estimate.md) updates the preset vocabulary and defaults.
 
 ## Context
 

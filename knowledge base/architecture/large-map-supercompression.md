@@ -2,20 +2,60 @@
 title: A smaller full-resolution KTX2 for large maps
 created: 2026-12-10
 updated: 2026-12-11
-status: local pilot
+status: development host verified, client qualification pending
 tags: [architecture, encoder, conversion, qualification]
 ---
 
 # A smaller full-resolution KTX2 for large maps
 
+## Qualification and release
+
+**Batch 1, 2026-12-11.** Independent review at `5bc4e15` verified all four accepted fixes with no findings. Production runtime matches `8a3cdd2`. The paired runs below used matching on-disk encoder, packer and validator hashes. The ETC1S landmark replay used the final checker at `5bc4e15`. Installed Foundry 14.371 remained on module revision `08a9583`. Batch 1 ran in isolated picker fixtures on Linux with four logical CPUs (Xeon E5-2699 v4), headless Chromium 153.0.8010.0, WebGL2 SwiftShader and `MAX_TEXTURE_SIZE = 8192`. [Accepted preset design](compact-presets-and-size-estimates.md#routing-and-selection) · [292-test suite and picker outcomes](../features/convert-a-webp-from-the-file-picker.md#compact-preset-verification-on-2026-12-11) · [Qualification commands](../../tests/qualification/compact/README.md)
+
+Khronos KTX Tools 4.4.2 validated the original outputs with `ktx validate --warnings-as-errors`. Independent system libzstd consumed each complete indexed Compact frame and reproduced the raw UASTC blocks from the same route and mip filter. Foundry’s installed libktx transcoded every level to BC3 RGBA. WebGL2 read every texel in tiles up to 512 × 512. The raw and Compact block, transcode and rendered-pixel digests matched at every level, including both full-size maps with mipmaps off and on. Full-texture GPU upload remains a separate release check.
+
+| Input | Mipmaps | Levels | Raw control KTX2 bytes | Compact KTX2 bytes |
+|---|---|---:|---:|---:|
+| 4,096 × 3,072 cutoff | Off / on | 1 / 13 | 12,583,104 / 16,777,744 | 362,360 / 548,760 |
+| 13,000 × 512 single pass | Off / on | 1 / 14 | 6,656,192 / 8,875,936 | 126,660 / 251,273 |
+| 5,743 × 2,191 odd rectangle | Off | 1 | 12,591,008 | 506,422 |
+| 5,743 × 2,191 grid | On | 13 | 16,790,352 | 1,814,278 |
+| 12,800 × 12,800 Ruined Square | Off / on | 1 / 14 | 163,840,160 / 218,454,192 | 13,706,055 / 18,595,634 |
+| 12,800 × 12,800 synthetic control | Off / on | 1 / 14 | 163,840,160 / 218,454,192 | 131,159 / 186,694 |
+
+Each pair issued zero writes. Ruined Square’s 5,203,964-byte WebP was smaller than either Compact output. The 352,022-byte synthetic WebP was larger than both. The 5,743 × 2,191 cases exceeded the cutoff by one pixel and exercised a partial final band. The 13,000-pixel axis stayed eligible on the single-pass route. At 12,801 × 1,024 the picker and direct worker rejected the request before encoding or upload.
+
+**Review regressions.** The worker rejected a complete but empty Zstandard frame for a 4 × 4 mip requiring 16 inflated bytes. ETC1S rejected a same-length corruption in its global tables during transcoder initialization and released the file. On all four single-pass Compact runs the verbatim shipping worker and packer produced the same complete-file SHA-256 as the separate buffer-instrumented run. The served worker SHA-256 was `31adbc18f465a9bc9147a06408c51e9648271b588da3d20b40e814e214576e40` and the packer was `2d380753c5c915ca44a4466249481451eb401dbbc4d74de64a7ba7ab3c72224e`. Independent replay passed all 29 healthy ETC1S levels across the cutoff and long rectangle with mipmaps off and on. Color, orientation and alpha were checked against distinguishable landmarks with lossy tolerances. The checker rejected lower-level vertical flips at mips 10 and 8 respectively, and red/blue swaps at mips 8 and 7. The long rectangle’s mip 7 retained a distinguishable center sample at (50, 1) in a 101 × 4 image. [Format checks](../../scripts/encoder-ktx2.js) · [Landmark checks](../../tests/qualification/compact/landmarks.mjs)
+
+### Development-host resource observations
+
+| Compact input | Mipmaps | Encode seconds | Browser process-tree RSS, before / peak / settled (KiB) |
+|---|---|---:|---:|
+| 4,096 × 3,072 cutoff | Off | 6.8 | 349,400 / 825,108 / 388,672 |
+| 4,096 × 3,072 cutoff | On | 14.4 | 350,908 / 860,044 / 392,128 |
+| 12,800-square Ruined Square | Off | 149.9 | 356,276 / 1,388,936 / 339,808 |
+| 12,800-square Ruined Square | On | 234.9 | 342,016 / 1,377,496 / 383,208 |
+
+Each row is one observation. Sampling process-tree RSS every 250 ms includes browser, renderer, worker and GPU processes. It can count shared pages more than once and miss peaks between samples. Settled readings follow worker teardown and release of the result.
+
+The separate cutoff instrumentation measured simultaneous logical buffers in bytes. At final-frame close, raw container plus compressed chunks were **12,583,104 + 362,212** with mipmaps off and **16,777,744 + 548,324** with mipmaps on. At assembly the packer held zero raw-container bytes and the same chunks plus the final output of **362,360** or **548,760** bytes. On Ruined Square the strip path consumed **163,840,000 / 218,453,728** raw block bytes cumulatively (off / on) and produced **13,705,907 / 18,595,174** bytes of indexed compressed frames. Those strip totals span successive bands. Process RSS also includes the decoded image, WASM heaps and memory awaiting collection.
+
+### Deferred client and live-world release checks
+
+Client-side release testing was deferred. Repeat paired runs on representative client hardware with painted maps, grid/text and transparent overlays, both mipmap settings, odd bands and the full-size artwork. Record savings against raw and source, encode/load/transcode time, peak and settled memory, responsiveness and cancellation cleanup. Agree on acceptable time and memory budgets and verify repeatable savings and completion at original resolution without exhausting memory.
+
+In the Foundry 14.371 `gurps-4e-x-test` world, use separate GM and player sessions on GPUs reporting `MAX_TEXTURE_SIZE >= 12800`. The GM must convert and save disposable full-size tiles with mipmaps off and on. After reload, each role must verify the saved path, actual full-texture GPU upload for the one- and 14-level files, and visible orientation, alpha, seam and fine-detail landmarks at native scale and zoomed out. Record the deployed revision, hardware/driver, texture limit, HTTP and GL outcomes. Batch 1 awaits this client evidence before publication. [Prior device-limited pilot](architecture-delivery-plan.md#batch-5-live-full-size-tile-2026-12-10) · [Live check procedure](../how-to/run-live-foundry-checks/run-live-foundry-checks.md)
+
 ## Recommendation
 
-Qualify **UASTC strips with lossless Zstandard supercompression** as an additional large-map option. It uses the same pixels, filtering, alpha and UASTC blocks as Higher detail and can reduce stored and transferred bytes. It adds compression work, decoder work and memory pressure. It does not reduce dimensions or the GPU’s texture allocation. Keep the existing raw UASTC strip path selectable. Smaller files depend on the map’s content. Proposed copy after qualification:
+**Historical proposal, 2026-12-10.** The sections below preserve the original recommendation, feasibility results and local strip pilot. Batch 1 superseded the proposed raw/Compact menu.
+
+The pilot proposed **UASTC strips with lossless Zstandard supercompression** alongside raw Higher detail. It retained the same pixels, filtering, alpha, UASTC blocks and GPU allocation. Potential savings in storage and transfer depended on map content and came at a cost in compression work, decoding and memory. The proposed labels were
 
 - EN — **Compact KTX2 (UASTC + Zstandard)**. “Usually smaller than Higher detail at the same image quality. Takes longer to encode and may still be larger than the source WebP.”
 - RU — **Компактный KTX2 (UASTC + Zstandard)**. «Обычно занимает меньше места, чем режим „Больше деталей“, при том же качестве изображения. Кодирование дольше, а файл может оказаться больше исходного WebP».
 
-The shipped WASM32 worker offers ETC1S and UASTC in one pass through 12,582,912 pixels inclusive. Above that limit, it draws 256-row bands from one decoded bitmap, encodes raw UASTC for each band and assembles one texture with complete mip levels. The upper bounds are 12,800 per axis and 163,840,000 total pixels, inclusive. Keep these routes, the per-file fallback and device warning. Local inspection offers Compact on the supported strip route. On Convert the same worker revalidates the frozen choice, dimensions and requested mipmaps. Compact is an explicit per-conversion choice. Opening a large file or enabling compact for it must preserve the GM’s saved ETC1S/UASTC preference for the next eligible file. [Worker](../../scripts/encoder-worker.js) · [Strip assembly](../../scripts/encoder-strips.js) · [Current size agreement](../decisions/2026-12-10-expanded-strip-bounds.md)
+The pilot’s WASM32 worker offered ETC1S and UASTC in one pass through 12,582,912 pixels inclusive. Above that limit, it drew 256-row bands from one bitmap and assembled one texture through 12,800 per axis and 163,840,000 pixels. Compact was a per-conversion option on the strip route. The worker revalidated the chosen preset, dimensions and mipmaps on Convert. The next eligible file recovered the GM’s preferred single-pass preset. [Strip bounds decision](../decisions/2026-12-10-expanded-strip-bounds.md)
 
 ## Why ETC1S strips cannot be joined
 
@@ -29,7 +69,7 @@ In the worker, feed consecutive raw UASTC block rows in their texture order into
 
 Use a pinned, redistributable, module-bundled worker-compatible Zstd compressor. No external service, system executable, special headers or host installation may be required. Bound the compression workspace, release each input band after consumption and assemble indexed output from the compressed levels. Avoid simultaneously retaining a complete raw KTX2, a second full decoded pyramid and the final packed file. Account for the original bitmap, WASM heaps, chunks, output copies, transfer and transcode in measurements. Progress may count blocks consumed, then describe frame/container finalization before transfer. Closing at any of these stages must terminate the worker and send zero requests.
 
-Lossless packing alone preserves the encoded blocks. If representative art gains too little, evaluate UASTC rate-distortion optimization plus Zstd as a **separate lossy experiment**. It may improve compressibility at the cost of quality, time and band-boundary artifacts. It would need new quality thresholds and wording. Keep raw UASTC available if neither candidate qualifies. [Upstream UASTC compression options](https://github.com/BinomialLLC/basis_universal/wiki/Pure-C-API-Compression)
+Lossless packing alone preserves the encoded blocks. If representative art gains too little, evaluate UASTC rate-distortion optimization plus Zstd as a **separate lossy experiment**. It may improve compressibility at the cost of quality, time and band-boundary artifacts. It would need new quality thresholds and wording. The pilot kept raw UASTC selectable while the candidates were being evaluated. [Upstream UASTC compression options](https://github.com/BinomialLLC/basis_universal/wiki/Pure-C-API-Compression)
 
 ## Full-size feasibility check on 2026-12-10
 
@@ -40,7 +80,7 @@ Offline comparison using the retained synthetic 12,800-square qualification WebP
 | Off | 1 | 163,840,160 | 104,181 | `5eda3b34f3639bda1f14f7a47a1d42424f9d64decbf3b9da8f6b3b1e94ef19dd` |
 | On | 14 | 218,454,192 | 142,289 | `d23bd8371976e54541595f7328b88f4277fb7c7d53a2204b9a33e524ac758e6d` |
 
-This highly repetitive fixture establishes container and installed transcoder feasibility. A different synthetic 11,200-square WebP occupied 1,601,594 bytes. Its raw and Zstd textures occupied 167,255,840 and 14,486,781 bytes respectively. In that case the smaller KTX2 was still nine times the size of the WebP. Browser-side Zstd resource use, representative artwork and full-size GPU rendering remain to be qualified.
+This highly repetitive fixture establishes container and installed transcoder feasibility. A different synthetic 11,200-square WebP occupied 1,601,594 bytes. Its raw and Zstd textures occupied 167,255,840 and 14,486,781 bytes respectively. In that case the smaller KTX2 was still nine times the size of the WebP. That offline experiment left browser-side Zstd resource use, representative artwork and full-size GPU rendering unmeasured.
 
 ## Browser worker pilot on a smaller battlemap
 
@@ -64,16 +104,6 @@ The picker fixture also rendered every BC3 level through the installed Foundry w
 
 Each row is one paired run on the four-logical-CPU Xeon E5-2699 v4 development host with Chromium 159 and SwiftShader. Peak RSS sums the browser process tree at 250 ms intervals. It includes the renderer and worker and can count shared pages more than once. The development GPU reported an 8,192 texture limit. The portrait uses 2,191 × 5,743 pixels. The other cases use 5,743 × 2,191.
 
-## Qualification and release
-
-The repeatable picker harness records the source, raw and compact hashes, per-level block and rendered comparisons, seam crops, timings, browser process-tree RSS and cancellation outcomes. The experimental comparison requests `uastc` in both arms and substitutes a Compact worker with a host-supplied codec. A separate [bundled-worker smoke test](../../tests/encoder.test.mjs) exercises the actual Compact preset at 4,097 × 3,072 with mipmaps on. The locally deployed picker offers Compact on the strip route through 12,800 × 12,800 and loads its bundled Zstandard codec when the GM selects that preset and submits. Each large file opens with raw UASTC selected. This rollout preserves the GM’s saved single-pass preset. [Run the compact qualification](../../tests/qualification/compact/README.md)
+The pilot harness requested `uastc` in both arms and substituted an experimental worker with a host-supplied codec for Compact. A separate bundled-worker smoke test exercised Compact at 4,097 × 3,072 with mipmaps on. The locally deployed pilot opened strip files with raw UASTC selected and allowed Compact per conversion. [Encoder checks](../../tests/encoder.test.mjs)
 
 The local pilot at `063989e` stalled during Compact startup. The bundled Emscripten module implements `then` by passing itself to the callback. Returning that module from the asynchronous loader kept the worker waiting before its first strip. The corrected loader returns a plain object containing the stream constructor. A Chromium worker check reproduced the stall and verified the correction with prebuilt blocks across nine mip levels. The block counts advanced and each Zstandard frame inflated to the supplied bytes. [Loader regression](../../tests/zstd-loader.test.mjs)
-
-Public-release qualification remains open.
-
-1. **Paired runs.** Exercise both shipped presets, `uastc` and `uastc-zstd`, through the GM picker and conversion dialog with the bundled codec. Use identical input art, dimensions, mipmap choice, build, browser/device and transcode target. Include a detailed painted or photographic battlemap, a grid/text/line-art map, and an alpha-heavy overlay with transparent and semitransparent landmarks crossing row 255/256 and the final partial band. Run a representative 12,800 × 12,800 map with mipmaps **off and on** (one and 14 levels), plus landscape, portrait and odd dimensions. Keep the synthetic control for reproducibility. Record source and output hashes and exact bytes, raw-to-packed and WebP-to-packed ratios per file, including regressions.
-2. **Resources and appearance.** Record repeated wall-clock encode and Foundry load/transcode times, browser and worker peak memory including WASM and output assembly, baseline/peak/settled process RSS, device, sampling method, responsiveness and cleanup on cancel. Agree on representative hardware, tolerable added time and peak memory before selecting a production setting. Require completion there without OOM or forced downscaling. Strictly validate the worker’s unmodified output, check offsets, dimensions and every mip, decompress and compare UASTC blocks to the raw control, and transcode and render every level. Require identical rendered pixels at each mip and preserved alpha. Inspect the same crops at native scale and zoomed out for fine text, orientation, fringes and seams.
-3. **Boundary and workflow.** At 4,096 × 3,072 both current single-pass options work. Just above the cutoff (4,097 × 3,072) use strip choices only where qualified. Reject dimensions outside the accepted strip bounds before encoding. Verify the per-world GM preference, renderer advisory, one original-size output, chosen mipmaps, unchanged source hash, cancellation with zero uploads, and one matching acknowledgement before optional field use. Double submission must not start another encode or upload.
-4. **Foundry pilot.** Install through the module manager on 14.371. In a designated world, save both full-size variants from the real GM picker on disposable tiles. Reload in independent GM and player sessions on GPUs reporting `MAX_TEXTURE_SIZE >= 12800`. Confirm actual GPU upload and visible landmarks, alpha and seams at native scale and zoomed out, correct level count, saved path and no texture/GL error. Record revision, hardware/driver, limits, HTTP outcome and console. On a smaller GPU verify the advisory, with conversion still available. The prior 8,192-limit pilot could fetch a texture it could not render. [Live evidence](architecture-delivery-plan.md#batch-5-live-full-size-tile-2026-12-10)
-5. **Promotion.** Publish the paired results and proposed operating budget to the maintainer. Publish compact in a GitHub release only after repeatable material savings over raw UASTC on intended maps, within agreed budgets, and the correctness and live checks above. If savings are content-dependent, show that evidence and qualify the wording or narrow the supported profile. Raw UASTC and existing single-pass ETC1S remain usable throughout. [Conversion workflow and planner checks](diagrams/04-component-implementation/conversion-preview-and-upload.md#planner-acceptance-checks)
