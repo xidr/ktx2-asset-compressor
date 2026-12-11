@@ -3,6 +3,8 @@ import {getEventListeners} from "node:events";
 import {mkdir, readFile, readdir} from "node:fs/promises";
 import {join} from "node:path";
 import {test} from "node:test";
+import {setImmediate as nextTurn} from "node:timers/promises";
+import {queryObjects} from "node:v8";
 import {nativeUploader} from "../scripts/native-upload.mjs";
 import {foundryWorld, postToFoundry} from "./foundry-world-fixture.mjs";
 
@@ -290,7 +292,7 @@ test("installed deferred forwarding checks the frozen writer and grants after pr
 }, async t => {
   const Stock = await installedFilePicker();
   for (const change of ["authorized", "receiver grant", "display grant", "GM permission", "receiver class",
-    "receiver method", "preparation method", "preparation denied", "preparation throws", "dismissed"]) {
+    "receiver method", "preparation method", "preparation denied", "preparation throws", "dismissed", "abort in final grant"]) {
     await t.test(change, async t => {
       const {picker, calls, requests} = environment(Stock);
       foundry.utils.isSubclass = (type, base) => type === base || type.prototype instanceof base;
@@ -306,6 +308,7 @@ test("installed deferred forwarding checks the frozen writer and grants after pr
       const controller = new AbortController();
       let displayAllowed = true;
       let receiverAllowed = true;
+      let abortInGrant = false;
       const permitsRoot = (source, directory) => source === "data" && directory === "";
       class Display extends Stock {
         get canUpload() { return displayAllowed; }
@@ -323,7 +326,10 @@ test("installed deferred forwarding checks the frozen writer and grants after pr
       }
       Display.upload.ktx2PrepareForwardV1 = Display.prepare;
       class Receiver extends Stock {
-        static ktx2CanUploadTo(...args) { return receiverAllowed && permitsRoot(...args); }
+        static ktx2CanUploadTo(...args) {
+          if (abortInGrant) controller.abort();
+          return receiverAllowed && permitsRoot(...args);
+        }
         static upload(source, directory, file, body, options) {
           calls.push([this, source, directory, file]);
           return super.upload(source, directory, file, body, options);
@@ -345,6 +351,7 @@ test("installed deferred forwarding checks the frozen writer and grants after pr
       if (change === "receiver method") Receiver.upload = () => calls.push("replacement");
       if (change === "preparation method") Display.upload.ktx2PrepareForwardV1 = () => true;
       if (change === "dismissed") controller.abort();
+      abortInGrant = change === "abort in final grant";
       release.resolve();
       const reply = await pending;
       if (change === "authorized") {
@@ -361,6 +368,64 @@ test("installed deferred forwarding checks the frozen writer and grants after pr
       assert.equal(picker.target, "tokens");
       assert.deepEqual(requests, []);
     });
+  }
+});
+
+function forwardingPicker(prepare) {
+  const {Stock, picker, calls, requests} = environment();
+  class Display extends Stock {
+    static upload(...args) { return super.upload(...args); }
+  }
+  Display.upload.ktx2PrepareForwardV1 = prepare;
+  Object.setPrototypeOf(picker, Display.prototype);
+  return {create: nativeUploader(picker), calls, requests};
+}
+
+test("aborting releases encoded bytes while the forwarding provider stays pending", async () => {
+  class EncodedBuffer extends ArrayBuffer {}
+  const provider = Promise.withResolvers();
+  let preparations = 0;
+  const {create, calls, requests} = forwardingPicker(() => { preparations++; return provider.promise; });
+  const controller = new AbortController();
+  let outcome;
+  create(destination, new EncodedBuffer(1024), undefined, {signal: controller.signal}).then(reply => { outcome = reply; });
+  assert.equal(preparations, 1);
+  assert.equal(queryObjects(EncodedBuffer), 1);
+  controller.abort();
+  await nextTurn();
+  assert.equal(queryObjects(EncodedBuffer), 0);
+  assert.deepEqual(outcome, {status: "rejected"});
+  assert.deepEqual(getEventListeners(controller.signal, "abort"), []);
+  provider.reject(Error("Late provider failure"));
+  await nextTurn();
+  assert.deepEqual([requests, calls], [[], []]);
+});
+
+test("reentrant abort during preparation settles before a provider reply", async () => {
+  const controller = new AbortController();
+  const provider = Promise.withResolvers();
+  const {create, calls} = forwardingPicker(() => { controller.abort(); return provider.promise; });
+  let outcome;
+  create(destination, bytes, undefined, {signal: controller.signal}).then(reply => { outcome = reply; });
+  await nextTurn();
+  assert.deepEqual(outcome, {status: "rejected"});
+  assert.deepEqual(getEventListeners(controller.signal, "abort"), []);
+  provider.resolve(true);
+  await nextTurn();
+  assert.deepEqual(calls, []);
+});
+
+test("preaborted uploads skip the provider, stock transport and direct writer", async () => {
+  let preparations = 0;
+  const deferred = forwardingPicker(() => { preparations++; return true; });
+  const signal = AbortSignal.abort();
+  assert.deepEqual(await deferred.create(destination, bytes, undefined, {signal}), {status: "rejected"});
+  assert.deepEqual([preparations, deferred.calls, deferred.requests], [0, [], []]);
+  for (const stock of [true, false]) {
+    const {picker, calls, requests} = environment();
+    if (!stock) picker.browse = () => {};
+    const reply = await nativeUploader(picker)(destination, bytes, undefined, {signal});
+    assert.deepEqual([calls, requests, reply], [[], [], {status: "rejected"}]);
   }
 });
 

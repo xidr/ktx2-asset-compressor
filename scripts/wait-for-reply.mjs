@@ -20,3 +20,15 @@ export function waitForReply(milliseconds, request) {
     clearTimeout(timer);
   });
 }
+
+// A provider can keep its promise pending indefinitely. Give it only the
+// resolvers for this observation so abort can release the waiting caller.
+export function untilAborted(reply, signal) {
+  if (!signal) return Promise.resolve(reply);
+  const {promise, resolve, reject} = Promise.withResolvers();
+  const stop = () => resolve();
+  if (signal.aborted) stop();
+  else signal.addEventListener("abort", stop, {once: true});
+  Promise.resolve(reply).then(resolve, reject);
+  return promise.finally(() => signal.removeEventListener("abort", stop));
+}

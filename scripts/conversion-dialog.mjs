@@ -3,6 +3,7 @@ import {finishInPicker} from "./file-picker.mjs";
 import {prepareDestination, supportsUploadFilename} from "./native-upload.mjs";
 import {DEFAULT_OPTIONS, readPreferences, savePreferences} from "./preferences.mjs";
 import {bindSettingHints} from "./setting-hints.mjs";
+import {untilAborted} from "./wait-for-reply.mjs";
 
 const prefix = "ktx2-asset-compressor.dialog.";
 const label = key => game.i18n.localize(prefix + key);
@@ -11,22 +12,17 @@ const UPLOAD_IDLE_MS = 120_000;
 
 // A promise-only picker can retain its callbacks indefinitely. Disconnect the
 // observer on dismissal while the writer remains responsible for its own request.
-function observeUpload(create, destination, bytes, observer, signal) {
-  const {promise, resolve, reject} = Promise.withResolvers();
-  const stop = () => resolve();
-  signal.addEventListener("abort", stop, {once: true});
+async function observeUpload(create, destination, bytes, observer, signal) {
   try {
+    signal.throwIfAborted();
     const reply = create(destination, bytes, (n, total) => observer?.progress(n, total), {
-      bodySent: () => observer?.bodySent(), signal
+      dispatch: write => observer?.dispatch(write), bodySent: () => observer?.bodySent(), signal
     });
-    Promise.resolve(reply).then(resolve, reject);
-  } catch (error) {
-    reject(error);
-  }
-  return promise.finally(() => {
+    bytes = undefined;
+    return await untilAborted(reply, signal);
+  } finally {
     observer = undefined;
-    signal.removeEventListener("abort", stop);
-  });
+  }
 }
 
 function rendererTextureLimit() {
@@ -215,7 +211,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
     form.querySelector('[data-action="convert"]').disabled = this.#stage !== "ready";
     form.querySelector('[role="status"]').textContent = this.#message;
     const progress = form.querySelector("progress");
-    progress.hidden = !["reading", "checking", "encoding", "uploading", "confirming"].includes(this.#stage);
+    progress.hidden = !["reading", "checking", "encoding", "preparingUpload", "uploading", "confirming"].includes(this.#stage);
     progress.setAttribute("aria-label", this.#message);
     if (progress.hidden || this.#fraction === undefined) progress.removeAttribute("value");
     else progress.value = this.#fraction;
@@ -310,8 +306,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
       let bytes = await this.#job.encode(options, onProgress, onPhase);
       this.#job = undefined;
       signal.throwIfAborted();
-      // This synchronous transition and the call that follows are the upload dispatch boundary.
-      this.#enter("uploading");
+      this.#enter("preparingUpload");
       const byteLength = bytes.byteLength;
       const pending = this.#upload(bytes, signal);
       bytes = undefined;
@@ -392,21 +387,30 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
         : format("uploadBytes", {bytes: loaded});
       this.#display();
     };
-    armTimer();
-    return observeUpload(this.#create, this.#destination, bytes, {progress, bodySent}, signal);
+    const uploading = label("uploading");
+    const dispatch = write => {
+      // The writer can synchronously ask to close. Claim transfer immediately
+      // before invoking it, and render only after it has taken the file.
+      this.#stage = "uploading";
+      this.#message = uploading;
+      const reply = write();
+      if (this.#uploadTimer === undefined) armTimer();
+      this.#display();
+      return reply;
+    };
+    return observeUpload(this.#create, this.#destination, bytes, {progress, bodySent, dispatch}, signal);
   }
 
   async close(options) {
     if (["uploading", "confirming"].includes(this.#stage) && !this.#canDismissUpload) return this;
     clearTimeout(this.#uploadTimer);
-    if (["reading", "checking", "encoding"].includes(this.#stage)) {
-      ui.notifications.info(label("cancelled"));
-    }
+    const cancelled = ["reading", "checking", "encoding", "preparingUpload"].includes(this.#stage);
     this.#stage = "closed";
-    this.#hints?.destroy();
     this.#controller?.abort();
     this.#controller = undefined;
     this.#job = undefined;
+    this.#hints?.destroy();
+    if (cancelled) ui.notifications.info(label("cancelled"));
     return super.close(options);
   }
 }

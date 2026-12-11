@@ -1,3 +1,5 @@
+import {untilAborted} from "./wait-for-reply.mjs";
+
 function conversionUUID() {
   if (crypto.randomUUID) return crypto.randomUUID();
   // randomUUID needs HTTPS. getRandomValues is also available on local HTTP Foundry hosts.
@@ -64,7 +66,7 @@ function stockEndpoint(picker) {
   if (url?.origin === location.origin && !url.username && !url.password) return url.href;
 }
 
-function measuredUpload(url, source, directory, file, progress, {bodySent, signal}) {
+function measuredUpload(url, source, directory, file, progress, {bodySent, signal}, dispatch) {
   const body = new FormData();
   body.set("source", source);
   body.set("target", directory);
@@ -98,7 +100,7 @@ function measuredUpload(url, source, directory, file, progress, {bodySent, signa
     if (signal?.aborted) return stopWatching();
     signal?.addEventListener("abort", stopWatching, {once: true});
     try {
-      xhr.send(body); // Same-origin XHR carries the browser's Foundry session.
+      dispatch(() => xhr.send(body)); // Same-origin XHR carries the Foundry session.
     } catch {
       stopWatching();
     }
@@ -179,20 +181,23 @@ export function nativeUploader(picker) {
   }
 
   async function createSibling({directory, source, filename}, bytes, progress, observation = {}) {
-    if (source !== "data" || typeof directory !== "string") return {status: "rejected"};
+    const {signal, dispatch = write => write()} = observation;
+    if (source !== "data" || typeof directory !== "string" || signal?.aborted) return {status: "rejected"};
     try {
-      if (!canWrite(source, directory)) return {status: "rejected"};
       if (prepare) {
-        if (observation.signal?.aborted) return {status: "rejected"};
-        const ready = await Reflect.apply(prepare, captured, [source, directory]);
-        if (ready !== true || !canWrite(source, directory) || observation.signal?.aborted) return {status: "rejected"};
+        if (!canWrite(source, directory) || signal?.aborted) return {status: "rejected"};
+        const preparation = Reflect.apply(prepare, captured, [source, directory]);
+        const ready = await untilAborted(preparation, signal);
+        if (ready !== true || signal?.aborted) return {status: "rejected"};
       }
+      if (!canWrite(source, directory) || signal?.aborted) return {status: "rejected"};
     } catch {
       return {status: "rejected"};
     }
     const file = new File([bytes], filename, {type: "image/ktx2"});
-    if (endpoint) return measuredUpload(endpoint, source, directory, file, progress, observation);
-    return normalizeReply(await Reflect.apply(upload, receiver, [source, directory, file, {}, {notify: false}]));
+    if (endpoint) return measuredUpload(endpoint, source, directory, file, progress, observation, dispatch);
+    const reply = dispatch(() => Reflect.apply(upload, receiver, [source, directory, file, {}, {notify: false}]));
+    return Promise.resolve(reply).then(normalizeReply);
   }
   createSibling.measured = Boolean(endpoint);
   return createSibling;

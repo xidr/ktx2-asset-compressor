@@ -103,7 +103,11 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
           window.workerOptions = {preset, mipmaps};
           window.workerUpdate = data => this.onmessage({data: {jobId, ...data}});
           // Even after terminate(), a deliberately late test reply can reach the old handler.
-          window.workerReply = (bytes = [11, 22, 33]) => this.onmessage({data: {type, jobId, bytes: Uint8Array.from(bytes).buffer}});
+          window.workerReply = (bytes = [11, 22, 33]) => {
+            const buffer = Uint8Array.from(bytes).buffer;
+            window.encodedBuffer = new WeakRef(buffer);
+            this.onmessage({data: {type, jobId, bytes: buffer}});
+          };
           window.workerError = () => this.onmessage({data: {type, jobId, error: {stage: "encode", message: "Encoder failed"}}});
         }
         terminate() { window.terminated++; }
@@ -140,11 +144,12 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
     if (measuredProgress) {
       // Exercise an explicitly integrated progress-capable custom picker.
       const {nativeUploader} = await import("/scripts/native-upload.mjs");
-      const services = {createSibling(destination, buffer, progress, {bodySent, signal}) {
+      const services = {createSibling(destination, buffer, progress, observation) {
+        const {bodySent, signal} = observation;
         window.uploadProgress = progress;
         window.bodySent = bodySent;
         window.uploadSignal = signal;
-        return nativeUploader(picker)(destination, buffer);
+        return nativeUploader(picker)(destination, buffer, progress, observation);
       }};
       services.createSibling.measured = true;
       window.render = () => renderPicker(picker, picker.element, context => openConversionDialog(context, services));
@@ -919,6 +924,97 @@ for (const [directory, navigate, decision, forwarding = false] of [
     });
 }
 
+async function preparingUpload(t) {
+  const {page} = await jobFixture(t);
+  await loadInstalledFilePicker(page, process.env.FOUNDRY_INSTALL);
+  await page.evaluate(directory => {
+    const Stock = CONFIG.ux.FilePicker;
+    foundry.utils.isSubclass = (type, base) => type === base || type.prototype instanceof base;
+    game.data = {files: {storages: ["data"]}};
+    window.CONST = {IMAGE_FILE_EXTENSIONS: {webp: "image/webp"}};
+    const store = picker.constructor.upload;
+    const provider = window.provider = Promise.withResolvers();
+    class Display extends Stock {
+      static browse = picker.constructor.browse;
+      static upload(...args) { return super.upload(...args); }
+    }
+    Display.upload.ktx2PrepareForwardV1 = () => {
+      window.preparing = true;
+      return provider.promise;
+    };
+    class Receiver extends Stock {
+      static ktx2CanUploadTo(source, target) {
+        if (window.closeAtFinalCheck) queueMicrotask(() => {
+          window.queuedCloseRan = true;
+          dialog.close();
+        });
+        return source === "data" && target === directory;
+      }
+      static upload(...args) {
+        // The receiving provider can synchronously re-enter the application's Close route.
+        window.writerBeatQueuedClose = !window.queuedCloseRan;
+        dialog.close();
+        return store(...args);
+      }
+    }
+    CONFIG.ux.FilePicker = Receiver;
+    const app = new Display({type: "image", allowUpload: true, callback: picker.callback});
+    app.sources.data.target = directory;
+    app.element = picker.element;
+    app.rendered = true;
+    app.render = () => render(app);
+    fieldA.picker = window.picker = app;
+    render();
+  }, directory);
+  await open(page);
+  await convert(page);
+  await page.waitForFunction(() => window.workerReply);
+  await page.evaluate(() => {
+    // A later click on the footer also has its own submission in the fixture.
+    dialog.submission.then(() => { window.conversionFinished = true; });
+    workerReply();
+  });
+  await page.waitForFunction(() => window.preparing);
+  return page;
+}
+
+for (const [action, lateReply] of [["Close", "success"], ["Close window", "failure"], ["Escape", "pending"]]) {
+  test(`${action} cancels forwarding preparation before a ${lateReply} provider reply`, installedPicker, async t => {
+    const page = await preparingUpload(t);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("HeapProfiler.collectGarbage");
+    assert.ok(await page.evaluate(() => encodedBuffer.deref() instanceof ArrayBuffer));
+    if (action === "Escape") await page.getByRole("button", {name: "Close", exact: true}).press("Escape");
+    else await page.getByRole("button", {name: action, exact: true}).click();
+    await page.locator("dialog").waitFor({state: "detached", timeout: 1000});
+    await page.waitForFunction(() => window.conversionFinished, undefined, {timeout: 1000});
+    await cdp.send("HeapProfiler.collectGarbage");
+    assert.ok(await page.evaluate(() => encodedBuffer.deref() === undefined));
+    assert.deepEqual(await page.getByRole("alert").allTextContents(), ["Conversion canceled before upload."]);
+    await page.evaluate(late => {
+      if (late === "success") provider.resolve(true);
+      if (late === "failure") provider.reject(Error("Late refusal"));
+    }, lateReply);
+    assert.deepEqual(await page.evaluate(() => [terminated, uploads, files.size, selections, browses, fieldA.value]),
+      [1, [], 2, [], [], source]);
+  });
+}
+
+test("the actual writer holds Close from invocation and confirms the prepared file once", installedPicker, async t => {
+  const page = await preparingUpload(t);
+  await page.clock.install();
+  await page.clock.fastForward(120_001);
+  assert.equal(await status(page).textContent(), "Preparing upload");
+  await page.evaluate(() => { window.closeAtFinalCheck = true; provider.resolve(true); });
+  await page.waitForFunction(() => uploads.length === 1);
+  assert.ok(await page.evaluate(() => writerBeatQueuedClose && queuedCloseRan));
+  await page.getByRole("button", {name: "Close", exact: true}).click();
+  assert.equal(await status(page).textContent(), "Uploading KTX2");
+  await page.evaluate(() => answer("created"));
+  await waitForStage(page, "Saved ");
+  assert.deepEqual(await page.evaluate(() => [uploads.length, selections, fieldA.value]), [1, [output], output]);
+});
+
 test("dismissing the tile picker before upload confirmation preserves the original field", async t => {
   const {page} = await jobFixture(t);
   await startDelayedUpload(page);
@@ -1373,7 +1469,7 @@ test("fromButton binding sends a native change only to the same connected input 
     fieldA.form.addEventListener("change", event => changes.push([event.target === input, input.value]));
     const direct = {...picker, field: input, callback: null};
     renderPicker(direct, direct.element, context => openConversionDialog(context, {
-      createSibling: destination => Promise.resolve({status: "created", path: destination.path})
+      createSibling: (destination, bytes, progress, {dispatch}) => dispatch(() => ({status: "created", path: destination.path}))
     }));
   });
   await open(page);

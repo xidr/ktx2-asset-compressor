@@ -37,6 +37,7 @@
       "firstStrip": "Кодирование первой полосы",
       "assemblingCompact": "Сборка компактного KTX2",
       "encodingProgress": "Кодирование KTX2 — {percent}%",
+      "preparingUpload": "Подготовка к загрузке",
       "uploading": "Загрузка KTX2",
       "cancelled": "Преобразование отменено до загрузки.",
       "failed": "{stage} — ошибка. {reason}",

@@ -37,6 +37,7 @@
       "firstStrip": "Encoding the first strip",
       "assemblingCompact": "Assembling compact KTX2",
       "encodingProgress": "Encoding KTX2 — {percent}%",
+      "preparingUpload": "Preparing upload",
       "uploading": "Uploading KTX2",
       "cancelled": "Conversion canceled before upload.",
       "failed": "{stage} failed. {reason}",
