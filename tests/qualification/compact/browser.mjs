@@ -23,6 +23,14 @@ export async function makeFixture({width, height, kind}) {
       g.fillText(`N ${x} / ${y}`, x, Math.min(height - 2, y + 3));
     }
   }
+  if (kind.startsWith("limit") || kind.startsWith("long")) {
+    // Broad landmarks survive the mip chain after the 16-pixel corner marks disappear.
+    g.clearRect(0, 0, width / 4, height);
+    g.fillStyle = "#b8b8b8";
+    g.fillRect(0, 0, width / 4, height / 2);
+    g.fillStyle = "rgba(60,60,60,0.25)";
+    g.fillRect(0, height / 2, width / 4, height / 2);
+  }
   if (kind === "alpha" || kind.startsWith("limit") || kind.startsWith("long")) {
     // Keep landmarks clear of antialiased glyph edges, through every band and the final short band.
     const center = Math.floor(width / 2);

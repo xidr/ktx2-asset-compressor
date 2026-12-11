@@ -1446,6 +1446,35 @@ test("incompatible EXIF 6 decoder result stops the picker dialog before upload o
     persisted, [...files.keys()]]), [[], [], [], source, "other.webp", source, [source, plain]]);
 });
 
+for (const locale of ["en", "ru"]) test(`${locale} picker rejects a complete empty 4×4 Compact frame`, async t => {
+  const {page} = await jobFixture(t, {realWorker: true, locale, bytes: Array.from(webp)});
+  const worker = await readFile(new URL("../scripts/encoder-worker.js", import.meta.url), "utf8");
+  const attempts = [];
+  page.on("console", message => {
+    if (message.text().startsWith("encode-attempt ")) attempts.push(message.text());
+  });
+  await page.context().route("**/scripts/encoder-worker.js", route => route.fulfill({
+    contentType: "text/javascript",
+    body: worker + `
+      const encode = encodePixels, load = loadZstd;
+      encodePixels = (...args) => { console.log("encode-attempt " + args[2]); return encode(...args); };
+      loadZstd = async () => ({...await load(), ZstdCompressStreamBinding: class {
+        begin() { return true; }
+        transform() { return true; }
+        end(emit) { emit(Uint8Array.of(0x28, 0xb5, 0x2f, 0xfd, 0x20, 0, 1, 0, 0)); return true; }
+        delete() {}
+      }});`
+  }));
+  await open(page);
+  await ready(page);
+  await convert(page);
+  const reason = await page.evaluate(() => game.i18n.localize("ktx2-asset-compressor.dialog.compactInvalid"));
+  await waitForStage(page, reason);
+  assert.deepEqual(attempts, ["encode-attempt uastc"]);
+  assert.deepEqual(await page.evaluate(() => [uploads, selections, browses, fieldA.value, fieldB.value,
+    persisted, [...files.keys()]]), [[], [], [], source, "other.webp", source, [source, plain]]);
+});
+
 for (const locale of ["en", "ru"]) for (const stage of ["compactStartup", "compactInvalid"]) {
   test(`${locale} Compact ${stage} ends the submission before upload or field changes`, async t => {
     const {page} = await jobFixture(t, {locale});

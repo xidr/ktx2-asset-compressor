@@ -119,6 +119,6 @@ function encodeCompact(basis, image, mipmaps, path, onProgress, zstd, onAssemble
     }
     level.chunks = undefined;
   }
-  verifyTexture(output.buffer, image, mipmaps, 2);
+  verifyTexture(output.buffer, image, mipmaps, 2, zstd);
   return output.buffer;
 }

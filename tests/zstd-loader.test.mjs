@@ -15,17 +15,20 @@ function loadWith(Module) {
   return context.loadZstd();
 }
 
-test("Zstandard startup exposes the stream constructor without assimilating the binding", async () => {
+test("Zstandard startup exposes the stream constructors without assimilating the binding", async () => {
   class ZstdCompressStreamBinding {}
+  class ZstdDecompressStreamBinding {}
   const api = await loadWith(binding => {
     // The shipped Emscripten thenable resolves to itself. Fail immediately on assimilation.
     Object.defineProperty(binding, "then", {get() { throw new Error("Read the binding's then"); }});
     queueMicrotask(() => {
       binding.ZstdCompressStreamBinding = ZstdCompressStreamBinding;
+      binding.ZstdDecompressStreamBinding = ZstdDecompressStreamBinding;
       binding.onRuntimeInitialized();
     });
   });
   assert.equal(api.ZstdCompressStreamBinding, ZstdCompressStreamBinding);
+  assert.equal(api.ZstdDecompressStreamBinding, ZstdDecompressStreamBinding);
   assert.equal(api.then, undefined);
 });
 

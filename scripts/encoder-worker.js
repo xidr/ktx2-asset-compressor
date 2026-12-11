@@ -27,7 +27,8 @@ async function loadZstd() {
     Module(binding);
   });
   // The Emscripten binding's then() resolves to itself.
-  return {ZstdCompressStreamBinding: binding.ZstdCompressStreamBinding};
+  const {ZstdCompressStreamBinding, ZstdDecompressStreamBinding} = binding;
+  return {ZstdCompressStreamBinding, ZstdDecompressStreamBinding};
 }
 
 function routeImage({width, height}, profile) {
@@ -314,7 +315,7 @@ self.addEventListener("message", async ({data}) => {
         bytes = encodeCompact(basis, image, mipmaps, path, progress, zstd, () => reportPhase("assemblingCompact"));
       } else {
         bytes = encodePixels(basis, image, preset, mipmaps);
-        verifyTexture(bytes, frame, mipmaps, 1);
+        verifyTexture(bytes, frame, mipmaps, 1, basis);
       }
       self.postMessage({type, jobId, bytes}, [bytes]);
     } finally {

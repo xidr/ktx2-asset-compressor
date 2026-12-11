@@ -4,25 +4,41 @@ function requireFormat(valid) {
   if (!valid) throw new Error("Unexpected KTX2 format or incomplete level.");
 }
 
-function verifyFrame(bytes) {
+function verifyFrame(bytes, expected, zstd) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   requireFormat(view.getUint32(0, true) === 0xfd2fb528);
   const flags = bytes[4], single = Boolean(flags & 32);
   requireFormat(!(flags & 0x18));
   let pos = 5 + (single ? 0 : 1) + [0, 1, 2, 4][flags & 3] + [Number(single), 2, 4, 8][flags >> 6];
-  let last;
-  do {
-    requireFormat(pos + 3 <= bytes.length);
-    const block = bytes[pos] + 256 * bytes[pos + 1] + 65536 * bytes[pos + 2];
-    const type = (block >> 1) & 3;
-    requireFormat(type !== 3 && (block >> 3) <= 131072);
-    last = block & 1;
-    pos += 3 + (type === 1 ? 1 : block >> 3);
-  } while (!last);
-  requireFormat(pos + (flags & 4 ? 4 : 0) === bytes.length);
+  // The decoder accepts concatenated frames. Parse the boundary and feed one block
+  // at a time so an overlong frame can advance by at most one 128 KiB block.
+  const stream = new zstd.ZstdDecompressStreamBinding();
+  let decoded = 0;
+  const count = chunk => { decoded += chunk.byteLength; };
+  try {
+    requireFormat(stream.begin());
+    let last, start = 0;
+    do {
+      requireFormat(pos + 3 <= bytes.length);
+      const block = bytes[pos] + 256 * bytes[pos + 1] + 65536 * bytes[pos + 2];
+      const type = (block >> 1) & 3;
+      requireFormat(type !== 3 && (block >> 3) <= 131072);
+      last = block & 1;
+      pos += 3 + (type === 1 ? 1 : block >> 3);
+      if (last && (flags & 4)) pos += 4;
+      requireFormat(pos <= bytes.length && (!last || pos === bytes.length));
+      // The binding copies its input into WASM and reuses its output buffer.
+      while (start < pos) {
+        const end = Math.min(start + zstdFeedBytes, pos);
+        requireFormat(stream.transform(bytes.subarray(start, end), count) && decoded <= expected);
+        start = end;
+      }
+    } while (!last);
+    requireFormat(stream.end(count) && decoded === expected);
+  } finally { stream.delete(); }
 }
 
-function verifyTexture(buffer, {width, height}, mipmaps, scheme) {
+function verifyTexture(buffer, {width, height}, mipmaps, scheme, codec) {
   const view = new DataView(buffer);
   const u32 = offset => view.getUint32(offset, true);
   const u16 = offset => view.getUint16(offset, true);
@@ -85,10 +101,15 @@ function verifyTexture(buffer, {width, height}, mipmaps, scheme) {
       const desc = sgd + 20 + 20 * i, rgb = u32(desc + 8), a = u32(desc + 16);
       requireFormat(u32(desc) === 0 && u32(desc + 4) === 0 && rgb > 0 &&
         u32(desc + 12) === (alpha ? rgb : 0) && (a > 0) === alpha && rgb + a === length);
-    } else if (scheme === 2) verifyFrame(blocks[i]);
+    } else if (scheme === 2) verifyFrame(blocks[i], expected, codec);
     else requireFormat(length === expected);
     end += length;
   }
   requireFormat(end === buffer.byteLength);
+  if (etc) {
+    const file = new codec.KTX2File(new Uint8Array(buffer));
+    try { requireFormat(file.isValid() && file.startTranscoding()); }
+    finally { file.close(); file.delete(); }
+  }
   return {descriptor, blocks};
 }

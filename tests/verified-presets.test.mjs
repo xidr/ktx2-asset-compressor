@@ -8,7 +8,7 @@ import {join} from "node:path";
 import {createRequire} from "node:module";
 import {test} from "node:test";
 import vm from "node:vm";
-import {zstdDecompressSync} from "node:zlib";
+import {zstdCompressSync, zstdDecompressSync} from "node:zlib";
 import {encodeWebP, inspectWebP} from "../scripts/encoder.mjs";
 import {readPreferences} from "../scripts/preferences.mjs";
 import {chunk, webpContainer} from "./texture-fixtures.mjs";
@@ -22,10 +22,10 @@ const basis = await require("../vendor/basis-universal/basis_encoder.js")({
 basis.initializeBasis();
 const makeZstd = require("../vendor/zstd-codec/zstd-codec-binding-wasm.js");
 const width = 33, height = 269;
-function source() {
+function source(w = width, h = height) {
   const frame = Buffer.alloc(5);
   frame[0] = 0x2f;
-  frame.writeUInt32LE(width - 1 + (height - 1) * 16384, 1);
+  frame.writeUInt32LE(w - 1 + (h - 1) * 16384, 1);
   return Uint8Array.from(webpContainer(chunk("VP8L", frame))).buffer;
 }
 
@@ -43,8 +43,16 @@ class Canvas {
   }
 }
 
-function installWorker(t, {strips, raw, fail} = {}) {
+function installWorker(t, {strips, raw, fail, frame, w = width, h = height, fileEvents} = {}) {
   const encodes = [];
+  const workerBasis = Object.create(basis);
+  if (fileEvents) workerBasis.KTX2File = class {
+    constructor(bytes) { this.file = new basis.KTX2File(bytes); }
+    isValid() { return this.file.isValid(); }
+    startTranscoding() { fileEvents.push("start"); return this.file.startTranscoding(); }
+    close() { fileEvents.push("close"); this.file.close(); }
+    delete() { fileEvents.push("delete"); this.file.delete(); }
+  };
   class Worker {
     constructor() {
       const self = {
@@ -54,8 +62,8 @@ function installWorker(t, {strips, raw, fail} = {}) {
         close() {}
       };
       const run = name => vm.runInContext(read(name).toString(), context, {filename: name});
-      const context = vm.createContext({ArrayBuffer, Uint8Array, DataView, Blob, URL, self, basis, encodes,
-        OffscreenCanvas: Canvas, createImageBitmap: async () => ({width, height, close() {}}),
+      const context = vm.createContext({ArrayBuffer, Uint8Array, DataView, Blob, URL, self, basis: workerBasis, encodes, frame,
+        OffscreenCanvas: Canvas, createImageBitmap: async () => ({width: w, height: h, close() {}}),
         Module: fail === "startup" ? b => b.onAbort("injected abort") : makeZstd,
         importScripts(name) {
           if (name.includes("zstd-codec")) return;
@@ -79,8 +87,20 @@ function installWorker(t, {strips, raw, fail} = {}) {
           ${fail === "raw" ? "new DataView(bytes).setBigUint64(96, 7n, true);" : ""}
           ${fail === "scheme" ? "new DataView(bytes).setUint32(44, 2, true);" : ""}
           ${fail === "global" ? "const view = new DataView(bytes); view.setUint32(Number(view.getBigUint64(64, true)) + 28, 0, true);" : ""}
+          ${fail === "tables" ? `const view = new DataView(bytes);
+            const sgd = Number(view.getBigUint64(64, true));
+            const tables = sgd + 20 + 20 * view.getUint32(40, true)
+              + view.getUint32(sgd + 4, true) + view.getUint32(sgd + 8, true);
+            new Uint8Array(bytes, tables, view.getUint32(sgd + 12, true)).fill(0);` : ""}
           return bytes;
         };`, context);
+      if (frame) vm.runInContext(`const load = loadZstd;
+        loadZstd = async () => ({...await load(), ZstdCompressStreamBinding: class {
+          begin() { return true; }
+          transform() { return true; }
+          end(emit) { emit(frame); return true; }
+          delete() {}
+        }});`, context);
       if (raw) vm.runInContext("loadZstd = async () => ({})", context);
     }
     postMessage(data, transfer) { queueMicrotask(() => this.receive({data: structuredClone(data, {transfer})})); }
@@ -160,6 +180,47 @@ test("ETC1S rejects a missing global RGB slice before transfer", async t => {
   await assert.rejects(encodeWebP(source(), {preset: "etc1s", mipmaps: true}), {stage: "encode"});
   assert.deepEqual(encodes, ["etc1s"]);
 });
+for (const length of [0, 15, 17, 131073]) {
+  test(`Compact rejects a complete ${length}-byte decoded frame for a 4×4 mip`, async t => {
+    const encodes = installWorker(t, {frame: zstdCompressSync(Buffer.alloc(length)), w: 4, h: 4});
+    await assert.rejects(encodeWebP(source(4, 4), {preset: "uastc-zstd", mipmaps: false}), {stage: "compactInvalid"});
+    assert.deepEqual(encodes, ["uastc"]);
+  });
+}
+test("Compact releases the decoder on startup, payload, length and finalization failures", () => {
+  const context = vm.createContext({Uint8Array, DataView});
+  for (const script of ["encoder-ktx2", "encoder-strips"]) {
+    vm.runInContext(read("scripts/" + script + ".js").toString(), context);
+  }
+  const bytes = zstdCompressSync(Buffer.alloc(16));
+  for (const fail of ["begin", "transform", "overlong", "end"]) {
+    const calls = [];
+    class Decoder {
+      begin() { calls.push("begin"); return fail !== "begin"; }
+      transform(input, emit) {
+        calls.push("transform");
+        emit(new Uint8Array(fail === "overlong" ? 17 : 16));
+        return fail !== "transform";
+      }
+      end() { calls.push("end"); return fail !== "end"; }
+      delete() { calls.push("delete"); }
+    }
+    assert.throws(() => context.verifyFrame(bytes, 16, {ZstdDecompressStreamBinding: Decoder}), /KTX2/);
+    const expected = ["begin"];
+    if (fail !== "begin") expected.push("transform");
+    if (fail === "end") expected.push("end");
+    assert.deepEqual(calls, [...expected, "delete"]);
+  }
+});
+for (const fail of [undefined, "tables"]) test(`ETC1S initializes and releases the file (corrupt tables=${Boolean(fail)})`, async t => {
+  const fileEvents = [];
+  const encodes = installWorker(t, {w: 33, h: 47, fail, fileEvents});
+  const result = encodeWebP(source(33, 47), {preset: "etc1s", mipmaps: true});
+  if (fail) await assert.rejects(result, {stage: "encode"});
+  else assert.ok((await result).byteLength > 0);
+  assert.deepEqual(fileEvents, ["start", "close", "delete"]);
+  assert.deepEqual(encodes, ["etc1s"]);
+});
 test("reading missing, obsolete and unknown preset values keeps saved booleans without writes", () => {
   for (const preset of [undefined, "uastc", "unknown", "etc1s", "uastc-zstd"]) {
     globalThis.game = {settings: {get: () => ({preset, mipmaps: false, useField: false})}};
@@ -209,14 +270,36 @@ test("fixed-heap Zstd consumes a 4096×3072 mip and 12800-wide strip bands in bo
     end(emit) { return this.stream.end(emit); }
     delete() { this.stream.delete(); }
   }
-  for (const [width, height, path] of [[4096, 3072, "single-pass"], [12800, 1024, "uastc-strips"]]) {
+  let decoded, released;
+  class Decoder {
+    stream = new binding.ZstdDecompressStreamBinding();
+    begin() { return this.stream.begin(); }
+    transform(bytes, emit) {
+      assert.ok(bytes.length <= 128 * 1024);
+      return this.stream.transform(bytes, chunk => {
+        assert.ok(chunk.length <= 128 * 1024);
+        decoded += chunk.length;
+        emit(chunk);
+      });
+    }
+    end(emit) { return this.stream.end(emit); }
+    delete() { released++; this.stream.delete(); }
+  }
+  const codec = {ZstdCompressStreamBinding: Stream, ZstdDecompressStreamBinding: Decoder};
+  for (const [width, height, path] of [[4096, 3072, "single-pass"], [12800, 1024, "uastc-strips"],
+    [12800, 12800, "uastc-strips"]]) {
+    decoded = released = 0;
     calls.length = 0;
     maxFeed = 0;
     const output = context.encodeCompact(null, {width, height, draw() {}}, false, path,
-      () => {}, {ZstdCompressStreamBinding: Stream});
-    const {blocks} = context.verifyTexture(output, {width, height}, false, 2);
-    assert.deepEqual(zstdDecompressSync(blocks[0]), Buffer.alloc(width * height, seed.subarray(start)));
+      () => {}, codec);
+    assert.equal(decoded, width * height);
+    assert.equal(released, 1);
+    if (height !== 12800) {
+      const {blocks} = context.verifyTexture(output, {width, height}, false, 2, codec);
+      assert.deepEqual(zstdDecompressSync(blocks[0]), Buffer.alloc(width * height, seed.subarray(start)));
+    }
     assert.ok(maxFeed > 0 && maxFeed <= 128 * 1024);
-    assert.deepEqual(calls, path === "single-pass" ? [[width, height]] : Array(4).fill([width, 256]));
+    assert.deepEqual(calls, path === "single-pass" ? [[width, height]] : Array(height / 256).fill([width, 256]));
   }
 });
