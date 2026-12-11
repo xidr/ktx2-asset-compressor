@@ -303,12 +303,13 @@ async function installedFilePicker() {
     source.replace(/^import .*?;$/gm, "").replace("export default class", "return class"))(class {}, base => base, class {}, []);
 }
 
-test("installed promise fallback attributes false to the receiving upload method", {
+test("installed promise fallback leaves every bare false unconfirmed", {
   skip: !process.env.FOUNDRY_INSTALL
 }, async t => {
   const Stock = await installedFilePicker();
   for (const [display, receiver, outcome] of [
-    ["stock", "stock", "denied"], ["inherited", "inherited", "denied"], ["inherited", "stock", "denied"],
+    ["stock", "stock", "stored then 504"], ["stock", "stock", "denied"],
+    ["inherited", "inherited", "denied"], ["inherited", "stock", "denied"],
     ["stock", "custom", "stored"], ["custom", "custom", "stored"], ["forwarder", "custom", "stored"],
     ["forwarder", "stock", "denied"], ["stock", "stock", "unverified build"]
   ]) {
@@ -335,13 +336,18 @@ test("installed promise fallback attributes false to the receiving upload method
       t.after(() => { delete globalThis._loc; delete globalThis.ui; });
       const posts = [];
       const files = new Map();
+      const error = {"stored then 504": "Gateway timeout", denied: "Permission denied",
+        "unverified build": "Permission denied"}[outcome];
       t.mock.method(globalThis, "fetch", async (url, {method, body}) => {
         const file = body.get("upload");
         const target = body.get("target");
         posts.push([url, method, body.get("source"), target, file.name]);
-        if (outcome !== "stored") return Response.json({error: "Permission denied"}, {status: 403});
+        if (outcome === "denied" || outcome === "unverified build") {
+          return Response.json({error}, {status: 403});
+        }
         const path = target + "/" + file.name;
         files.set(path, await file.arrayBuffer());
+        if (outcome === "stored then 504") return Response.json({error}, {status: 504});
         return Response.json({status: "success", path});
       });
       const create = nativeUploader(picker);
@@ -349,9 +355,9 @@ test("installed promise fallback attributes false to the receiving upload method
       const reply = await create(destination, bytes);
       assert.deepEqual(posts, [[Stock.uploadURL, "POST", "data", "maps", destination.filename]]);
       assert.deepEqual(requests, []);
-      assert.deepEqual([...files], outcome === "stored" ? [[destination.path, bytes]] : []);
-      assert.deepEqual(errors, outcome === "stored" ? [] : ["Permission denied"]);
-      assert.deepEqual(reply, {status: outcome === "denied" ? "rejected" : "unconfirmed"});
+      assert.deepEqual([...files], outcome.startsWith("stored") ? [[destination.path, bytes]] : []);
+      assert.deepEqual(errors, error ? [error] : []);
+      assert.deepEqual(reply, {status: "unconfirmed"});
     });
   }
 });
@@ -674,38 +680,48 @@ test("installed 14.371 picker uses measured transport and rechecks captured pack
 test("installed root and prefixed routes accept the adapter multipart for a signed-in GM and deny a restricted user", {
   skip: !process.env.FOUNDRY_INSTALL
 }, async t => {
+  const Stock = await installedFilePicker();
   const submissions = ["foundry", ""].map(prefix => {
-    const {picker, requests} = environment();
+    const {picker, requests} = environment(Stock);
     const base = prefix ? "/" + prefix : "";
     foundry.utils.getRoute = path => base + "/" + path;
-    const pending = nativeUploader(picker)(destination, bytes);
-    const [xhr] = requests;
-    return {prefix, base, xhr, pending};
+    const create = nativeUploader(picker);
+    assert.equal(create.measured, true);
+    const deniedReply = create(destination, bytes);
+    const pending = create(destination, bytes);
+    return {prefix, base, requests, deniedReply, pending};
   });
   // The installed server imports shared libraries that distinguish a browser by
-  // the presence of document. Finish building both client requests first.
+  // the presence of document. Finish building the client requests first.
   delete globalThis.document;
   delete globalThis.location;
   delete globalThis.foundry;
-  for (const {prefix, base, xhr, pending} of submissions) {
-    const url = new URL(xhr.url).pathname;
-    assert.equal(url, base + "/upload");
-    const multipart = new Response(xhr.body);
-    const type = multipart.headers.get("content-type");
-    const payload = Buffer.from(await multipart.arrayBuffer());
+  for (const {prefix, base, requests, deniedReply, pending} of submissions) {
     const world = await foundryWorld(t, "adapter-route", prefix);
     const {default: Files} = await world.load("dist/files/files.mjs");
     config.files = new Files({});
     const folder = join(world.data, destination.directory);
     await mkdir(folder);
+    async function post(xhr, cookie) {
+      const url = new URL(xhr.url).pathname;
+      assert.equal(url, base + "/upload");
+      const multipart = new Response(xhr.body);
+      const type = multipart.headers.get("content-type");
+      const payload = Buffer.from(await multipart.arrayBuffer());
+      const reply = await postToFoundry(world.app, url, type, payload, cookie);
+      Object.assign(xhr, {status: reply.code, responseURL: xhr.url, response: reply.data});
+      xhr.onload();
+      return reply;
+    }
     const denied = await world.signIn(CONST.USER_ROLES.ASSISTANT, {FILES_UPLOAD: false});
-    assert.equal((await postToFoundry(world.app, url, type, payload, denied)).code, 403);
+    const refusal = await post(requests[0], denied);
+    assert.equal(refusal.code, 403);
+    assert.ok(refusal.data.error);
+    assert.deepEqual(await deniedReply, {status: "rejected", reason: refusal.data.error});
     assert.deepEqual(await readdir(folder), []);
     const gm = await world.signIn(CONST.USER_ROLES.GAMEMASTER);
-    const reply = await postToFoundry(world.app, url, type, payload, gm);
+    const reply = await post(requests[1], gm);
     assert.equal(reply.code, 200);
-    Object.assign(xhr, {status: reply.code, responseURL: xhr.url, response: reply.data});
-    xhr.onload();
     assert.deepEqual(await pending, {status: "created", path: destination.path});
     assert.deepEqual(await readFile(join(world.data, destination.path)), Buffer.from(bytes));
   }

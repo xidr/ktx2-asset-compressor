@@ -160,12 +160,6 @@ export function nativeUploader(picker) {
   const userId = game.user?.id;
   const endpoint = stockEndpoint(picker);
 
-  function normalizeWriterReply(reply) {
-    // The installed stock writer returns false for a server error. An override owns its reply.
-    if (reply === false && upload === stockUpload) return {status: "rejected"};
-    return normalizeReply(reply);
-  }
-
   function canDispatch() {
     if (game.user?.isGM !== true || game.user.id !== userId || game.user.can?.("FILES_UPLOAD") !== true
       || picker.options?.allowUpload === false || picker.constructor !== captured
@@ -203,7 +197,8 @@ export function nativeUploader(picker) {
     const file = new File([bytes], filename, {type: "image/ktx2"});
     if (endpoint) return measuredUpload(endpoint, source, directory, file, progress, observation, dispatch);
     const reply = dispatch(() => Reflect.apply(upload, receiver, [source, directory, file, {}, {notify: false}]));
-    return Promise.resolve(reply).then(normalizeWriterReply);
+    // FilePicker.upload discards the HTTP status when it returns false.
+    return normalizeReply(await reply);
   }
   createSibling.measured = Boolean(endpoint);
   return createSibling;

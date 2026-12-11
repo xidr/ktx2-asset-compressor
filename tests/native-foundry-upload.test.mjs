@@ -183,7 +183,11 @@ test("14.371 tile conversions upload once through the prefixed native endpoint t
   await submit(denied);
   await waitForResult(denied, /reject/i);
   assert.equal(denied.uploads.length, 1);
-  assert.equal((await denied.uploads[0].reply).code, 403);
+  const [deniedUpload] = denied.uploads;
+  const refusal = await deniedUpload.reply;
+  assert.deepEqual([deniedUpload.transport, refusal.code], ["xhr", 403]);
+  assert.ok(refusal.data.error);
+  assert.equal(await result(denied).textContent(), `Upload rejected. ${refusal.data.error}`);
   assert.equal(await denied.page.evaluate(() => fieldA.value), source);
   assert.deepEqual((await readdir(location)).sort(), before);
   await checkSources();
@@ -208,6 +212,61 @@ test("14.371 tile conversions upload once through the prefixed native endpoint t
     assert.deepEqual(await readFile(join(assets, diskName)), webp);
     assert.deepEqual((await readdir(assets)).sort(), filesBefore);
   }
+});
+
+test("installed stock promise fallback reports the frozen path after a 504 following storage", {
+  skip: !process.env.FOUNDRY_INSTALL
+}, async t => {
+  const world = await startWorld(t, "foundry");
+  const location = join(world.data, folder);
+  await mkdir(location);
+  await writeFile(join(location, sourceName), webp);
+  const job = await openPicker(t, world, {role: CONST.USER_ROLES.GAMEMASTER, id: "gmFallback", captureBody: false});
+  const {page} = job;
+  await page.evaluate(() => {
+    window.effects = {uuids: 0, refreshes: 0, selections: 0, saves: 0};
+    const uuid = crypto.randomUUID.bind(crypto);
+    crypto.randomUUID = () => { effects.uuids++; return uuid(); };
+    // A customized listing selects the public promise transport with the installed upload method intact.
+    const Stock = picker.constructor;
+    const browse = Stock.browse;
+    Stock.browse = function(...args) { effects.refreshes++; return browse.apply(this, args); };
+    const select = picker.callback;
+    picker.callback = (...args) => { effects.selections++; return select(...args); };
+    fieldB.value = "other.webp";
+    fieldA.form.addEventListener("submit", event => { event.preventDefault(); effects.saves++; });
+  });
+  const name = await preview(job);
+  const path = directory + "/" + encodeURIComponent(name);
+  assert.match(await page.locator("[data-upload-warning]").textContent(), /progress unavailable/i);
+  assert.ok(await page.locator('input[name="useField"]').isChecked());
+  const posts = [];
+  await page.route(world.origin + world.basePath + "/upload", async route => {
+    const req = route.request();
+    const form = await new Response(req.postDataBuffer(), {headers: req.headers()}).formData();
+    const file = form.get("upload");
+    const upstream = await route.fetch();
+    posts.push({method: req.method(), transport: req.resourceType(), status: upstream.status(),
+      path: (await upstream.json()).path, filename: file.name, bytes: Buffer.from(await file.arrayBuffer())});
+    // The local backend has finished writing. Only the gateway reply reaches FilePicker.upload.
+    await page.evaluate(() => { picker.sources.data.target = "tokens"; render(); });
+    await route.fulfill({status: 504, json: {error: "Gateway timeout"}});
+  });
+  await submit(job);
+  await waitForResult(job, /^Creation unconfirmed\./);
+  assert.equal(await result(job).textContent(), `Creation unconfirmed. Check ${path} in the File Picker.`);
+  assert.equal(await page.getByRole("alert").textContent(), "Gateway timeout");
+  assert.ok(await page.getByRole("button", {name: "Convert", exact: true}).isDisabled());
+  await page.locator("dialog form").evaluate(form => form.requestSubmit());
+  assert.equal(posts.length, 1);
+  const [{bytes, ...dispatch}] = posts;
+  assert.deepEqual(dispatch, {method: "POST", transport: "fetch", status: 200, path, filename: name});
+  assert.deepEqual(await page.evaluate(() => [effects, picker.target, fieldA.value, fieldB.value]),
+    [{uuids: 1, refreshes: 0, selections: 0, saves: 0}, "tokens", source, "other.webp"]);
+  assert.deepEqual((await readdir(location)).sort(), [sourceName, name].sort());
+  assert.deepEqual(await readFile(join(location, sourceName)), webp);
+  assert.deepEqual(bytes.subarray(0, 12), etc1s.subarray(0, 12));
+  assert.deepEqual(await readFile(join(location, name)), bytes);
 });
 
 test("stock upload uses the authenticated root route when Foundry has no prefix", {
