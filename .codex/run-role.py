@@ -22,7 +22,7 @@ brief = args.brief
 if args.role != "architect":
     with (config_dir / "agents" / f"{args.role}.toml").open("rb") as stream:
         agent = tomllib.load(stream)
-    command.extend(["exec", "-s", agent.get("sandbox_mode", "workspace-write")])
+    command.extend(["exec", "-s", profile.get("sandbox_mode", "workspace-write")])
     brief = agent["developer_instructions"] + "\n" + brief
 
 command.extend(["-C", str(config_dir.parent), "-m", profile["model"],

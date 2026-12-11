@@ -2,7 +2,6 @@ name = "reviewer-routine"
 description = "Review a local change with direct regression coverage."
 model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
-sandbox_mode = "read-only"
 developer_instructions = """
 Use the absolute worktree and task branch in the planner's brief. Before any assignment, run
 git rev-parse --show-toplevel and git branch --show-current in that directory; verify a linked

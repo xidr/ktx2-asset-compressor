@@ -67,7 +67,7 @@ checkout path, exact branch, assigned plan steps, and applicable checks.
 
 **CLI mode.** From the verified checkout, run the launcher in [Commands](AGENTS.md#commands) with the selected role and the assignment brief.
 
-**Native mode.** Start a fresh child named `builder-routine`, `builder-standard`, or `builder-difficult` for implementation. After the commit, select `reviewer-routine`, `reviewer-standard`, or `reviewer-difficult` using the [review criteria](#choose-the-review-tier). Give either child the checkout, branch, and assignment. Verify its reported root and branch before work proceeds.
+**Native mode.** Start a fresh child named `builder-routine`, `builder-standard`, or `builder-difficult` for implementation. After the commit, select `reviewer-routine`, `reviewer-standard`, or `reviewer-difficult` using the [review criteria](#choose-the-review-tier). Give either child the checkout, branch, and assignment. Verify its reported root and branch before work proceeds. Native reviewers follow read-only role instructions and inherit the parent session’s permissions. For enforced read-only native review, select read-only permissions on the parent turn before spawning the reviewer.
 
 | Role | Default model and effort | CLI compaction | Assignment |
 |---|---|---|---|
@@ -97,7 +97,7 @@ and changes to `PLAN.md`.
 
 ### Choose the review tier
 
-After committing each build or fix, the planner reads the base-to-tested-commit diff and the check results. Select the tier for the most consequential behavior the change could break. Choose independently of the builder tier and diff size. Record the tier and a one-sentence reason with the tested commit in `PLAN.md`. Include the failure to investigate, affected callers, base, tested commit, and check results in the review brief.
+After committing each build or fix, the planner reads the batch diff and the check results. Use the revision immediately before this batch as its review base and compare it with the tested commit. Select the tier for the most consequential behavior the change could break. Choose independently of the builder tier and diff size. Record the tier and a one-sentence reason with the tested commit in `PLAN.md`. Include the failure to investigate, affected callers, base, tested commit, and check results in the review brief.
 
 | Tier | What could break? |
 |---|---|
