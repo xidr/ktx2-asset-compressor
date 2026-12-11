@@ -1,7 +1,7 @@
 ---
 title: Architecture delivery plan
 created: 2026-12-07
-updated: 2026-12-10
+updated: 2026-12-11
 status: active
 tags: [architecture, conversion]
 ---
@@ -20,6 +20,8 @@ The first caller is an existing tile’s native texture picker on Foundry 14.371
 - [x] Verify player rendering after reload and GM-only controls under the world’s normal permissions in an isolated player session. Record console observations. [Live pilot results](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
 
 ## Next conversion workflow at 8801ee0
+
+This table records the scheduling decisions at that revision. The later audit fixes have [dated review and suite results](../features/convert-a-webp-from-the-file-picker.md#audit-fix-verification-on-2026-12-11). Compact public-release qualification remains open under its [separate release criteria](large-map-supercompression.md#qualification-and-release).
 
 | Scheduling status | Work and completion evidence |
 |---|---|

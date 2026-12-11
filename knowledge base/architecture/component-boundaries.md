@@ -1,7 +1,7 @@
 ---
 title: "Conversion component ownership"
 created: 2026-12-08
-updated: 2026-12-10
+updated: 2026-12-11
 status: accepted
 tags: [architecture, module]
 ---
@@ -16,7 +16,7 @@ These are the agreed responsibilities for the first workflow. The [ownership dec
 | Conversion dialog and job | Shows the source, destination and options. On open, reads the source once for worker inspection and warns if the eligible image exceeds the GM renderer’s texture limit. On **Convert**, captures the options, prevents repeat submission, requests encoding on the same worker, then requests upload. Owns stage reporting, measured or indeterminate progress, and the final message. Matches the adapter’s returned path against the frozen preview before calling the picker. Uses the encoded payload’s byte length for the saved report. Keeps that path and size even if the picker closes or field selection fails. |
 | Preferences | Supplies the initial options, persists each edit when made, and restores and saves defaults on request. The dialog owns temporary field availability. Disabling a control for one picker must preserve the GM’s saved choice. |
 | Encoder worker | Validates static WebP content, rejects animation before decoding a single frame, and runs the bundled Basis Universal encoder off the UI thread. Maps the chosen preset and mipmap setting to encoder parameters. Returns KTX2 bytes preserving the source dimensions, orientation and transparency, or a specific failure. |
-| Upload adapter | Supplies one fresh UUID destination for the dialog preview. Sends the encoded file once under the GM’s session, using the stock same-origin 14.371 upload endpoint or the captured custom picker’s upload API. Maps native success to the path Foundry reported, passes on a known rejection with the available reason, and marks other replies unconfirmed. |
+| Upload adapter | Supplies one fresh UUID destination for the dialog preview. Sends the encoded file once under the GM’s session, using the stock same-origin 14.371 upload endpoint or the frozen custom writer’s upload API. At handoff it rechecks the writer, upload method and permission for the original source and directory. Maps native success to the path Foundry reported, passes on a known rejection with the available reason, and marks other replies unconfirmed. |
 | Foundry | Supplies the session, permissions and local User Data. Its native picker supplies selection behavior, its settings store persists preferences, and the normal parent-form save persists the document reference used for rendering. |
 
 ## Accepted options and storage requirement
@@ -34,8 +34,9 @@ The dialog owns the job on both sides of upload dispatch. [Accepted close behavi
 | When the GM tries to close | GM experience and owner |
 |---|---|
 | During encoding | Close the dialog and notify the GM that conversion was canceled before upload. The dialog-owned job marks the run canceled before terminating the worker and releasing its buffers. It ignores late worker replies and never dispatches that run’s upload or field update. |
+| During deferred forwarding preparation | Footer Close, frame Close or focused Escape cancels promptly and releases the encoded bytes even if the provider stays pending. A late reply cannot dispatch the file. |
 | With an upload in flight | Show measured bytes or percentage when available. Hold Close during active upload and the initial wait for Foundry’s confirmation. After two minutes of inactivity or a delayed reply, the GM can keep waiting or dismiss observation. Dismissing releases the dialog and prevents a later reply from applying the field. On matching confirmation it displays the saved path and encoded size and allows Close immediately. The picker then refreshes and handles the original binding independently. Each issue appears as it arrives while the dialog is open. On rejection it reports the available reason. On an ambiguous response it reports creation unconfirmed and leaves the field alone. These upload outcomes also allow normal close. |
 
-The job claims the upload stage immediately before dispatch so a close racing the worker’s final reply has one outcome. The [workflow checks](diagrams/03-workflows/convert-one-webp.md#closing-a-running-dialog) cover both orderings.
+The job enters the upload stage as the adapter sends the stock request or calls the frozen writer. A Close racing that handoff has one outcome. The [workflow checks](diagrams/03-workflows/convert-one-webp.md#closing-a-running-dialog) cover both orderings.
 
 [Component handoffs](diagrams/02-subsystems/webp-conversion-owners.md) · [Package context](current-system-map.md) · [Follow one conversion](diagrams/03-workflows/convert-one-webp.md)

@@ -1,7 +1,7 @@
 ---
 title: Convert one WebP to KTX2
 created: 2026-12-08
-updated: 2026-12-10
+updated: 2026-12-11
 status: accepted
 tags: [architecture, workflow, file-picker, ktx2]
 ---
@@ -41,7 +41,8 @@ sequenceDiagram
     Worker-->>Dialog: Encoded KTX2 bytes
     Dialog->>Dialog: Retain encoded byte length for the report
     Dialog->>Upload: Create the previewed sibling
-    Upload->>Writer: Submit previewed filename and bytes as GM
+    Upload->>Upload: Recheck frozen writer, method and original folder permission after any preparation
+    Upload->>Writer: On authorization, submit previewed filename and bytes as GM
     Writer->>Writer: Check upload permission and local destination
     opt Authorized
         Writer->>Data: Check for occupied name, then place file
@@ -69,11 +70,11 @@ sequenceDiagram
         else Path missing or different
             Dialog-->>GM: Creation unconfirmed, field untouched, zero retries
         end
-    else Collision or permission denied
+    else Authoritative rejection
         Writer-->>Upload: Rejected with available reason
         Upload-->>Dialog: Upload failure
         Dialog-->>GM: Report failure and retain field value
-    else Reply lost or ambiguous
+    else Reply lost, bare false or otherwise ambiguous
         Upload-->>Dialog: Creation unconfirmed
         Dialog-->>GM: Report uncertainty, leave field untouched, zero retries
     end
@@ -100,7 +101,7 @@ Foundry’s `TileConfig` and `PlaceableConfig` support previewing a texture chan
 | The GM closes the edited tile sheet without saving | Both files remain in User Data. The stored tile still references the WebP. |
 | The GM saves the edited tile and a player reopens the scene | Foundry loads the tile’s persisted KTX2 path. Other references continue to use their existing assets. |
 
-Closing during reading or encoding cancels the job. Once upload starts, Close waits for its outcome. On matching confirmation the GM can dismiss the saved report immediately, including while listing or field selection is pending. [Dialog ownership](../../component-boundaries.md#closing-the-conversion-dialog)
+Close cancels through deferred forwarding preparation and releases the encoded bytes even if the provider never settles. After handoff Close waits for an outcome or the two-minute warning. On matching confirmation the GM can dismiss the saved report immediately, including while listing or field selection is pending. [Dialog ownership](../../component-boundaries.md#closing-the-conversion-dialog)
 
 [Shipped picker adapter trace](../04-component-implementation/conversion-contracts.md#applying-a-confirmed-path-in-the-picker) · [Level 4 component contracts](../04-component-implementation/conversion-contracts.md)
 
@@ -131,7 +132,7 @@ Exercise the module through the original tile picker on 14.371 local User Data. 
 | Preview a generated basename with a double quote, CR, LF, backslash or a slash exposed by decoding the row name | The dialog explains why the WebP must be renamed and disables **Convert**. Attempt form submission and count zero reads and zero uploads. Verify the source, directory contents and original tile field retain their prior values. |
 | Eligible GM and permitted folder | With only the module installed, one submit sends one native upload. Check downloaded bytes and reported size. With the adapter unavailable, Convert and form submission send zero uploads. Players have no row action. Exercise denied upload permission or a read-only destination and verify zero file changes or field updates. |
 | Two GMs, same WebP, distinct UUIDs and KTX2 payloads | Both can succeed. Compare each downloaded output with its own payload. Each dialog reports its own path and size. Only the matching confirmation may reach that GM’s original live field. |
-| Pre-occupy the generated name before upload | Native rejection leaves the occupied bytes and field intact. Report the available reason. Count one request, zero retries and zero alternate names. |
+| Pre-occupy the generated name before upload | An authoritative rejection leaves the occupied bytes and field intact. Report its reason. A bare false from the stock promise fallback leaves creation unconfirmed. Count one request, zero retries and zero alternate names. |
 | Force the same UUID in both jobs and model both passing the native existence check | Permit two matching acknowledgements for the same path. Each may apply that path to its own live field. One payload can replace the other. Record both replies and the final bytes without requiring a single winner response or claiming preservation. |
 | Rejection, lost reply after placement, empty reply or wrong returned path | A known rejection reports the available reason. An uncertain reply reports **Creation unconfirmed**, even if the name appears in a later listing. Each case triggers zero listing refreshes, field applications or retries. |
 | Optional field and normal save | On matching confirmation, refresh the relevant listing and independently apply the path if requested and the original field, form and picker still match. Exercise refresh failure, standalone picker and original tile closed with another open. Save and dismiss in separate checks, then reopen the tile to verify persistence. |
@@ -147,7 +148,7 @@ Use a controllable worker and upload adapter to exercise both sides of dispatch.
 | Wait two minutes with no new bytes or with no acknowledgement after the body completed | The warning offers Close. Resume the transfer and confirm while open to apply the original field once. In a separate run, dismiss the warning and deliver a late success. The saved sibling can exist while the field keeps its prior value. |
 | Repeat confirmed creation with field use cleared, or with the original tile closed while another is open | Both files survive. With field use cleared, the original field keeps its value. With the original tile closed, the other tile stays untouched and the report identifies the unavailable field. In both cases the dialog reports the saved path and size. |
 | Try to close during upload, then return a collision or lose the reply | The dialog stays open until it reports the outcome and releases resources. On collision the existing sibling bytes survive and the GM sees the rejection. For a lost reply, simulate a completed write with no confirmation. The GM sees “creation unconfirmed.” In both cases the original WebP and field retain their values and no automatic retry occurs. |
-| Race close against the worker’s final reply | Exercise both orderings. Close first yields one cancellation and zero uploads. Dispatch first yields one upload and its final report. Each run produces exactly one terminal outcome. |
+| Race Close against the actual upload handoff after any deferred preparation | Exercise both orderings. Close first yields one cancellation and zero uploads. Dispatch first yields one upload and its final report. Each run produces exactly one terminal outcome. |
 
 ### Automatic writer checks
 
