@@ -1,3 +1,5 @@
+export const PICKER_REPLY_MS = 15_000;
+
 // The request may still complete after the caller stops waiting for its acknowledgement.
 export function waitForReply(milliseconds, request) {
   let timer;

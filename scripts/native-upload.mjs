@@ -167,7 +167,7 @@ export function nativeUploader(picker, {localData = false} = {}) {
 
   // A direct field has no displayed listing to attest to storage semantics. Only
   // the installed local browse implementation and an explicit custom grant qualify.
-  const browse = captured.browse;
+  const browse = localData ? captured.browse : undefined;
   function localProvider() {
     return Stock && captured === configured && captured.browse === browse && browse === Stock.browse
       && game.release?.generation === 14 && game.release.build === 371 && declared(Stock, Stock, "browse")

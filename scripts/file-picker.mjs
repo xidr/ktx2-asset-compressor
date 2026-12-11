@@ -1,9 +1,8 @@
 import {editableField, guardField} from "./field-guard.mjs";
-import {waitForReply} from "./wait-for-reply.mjs";
+import {PICKER_REPLY_MS, waitForReply} from "./wait-for-reply.mjs";
 
 const FILE_ROW = 'section[data-files] .files-list > li[data-file][data-action="pickFile"][data-path][data-name]';
 const ACTION = "ktx2-picker-action";
-const PICKER_REPLY_MS = 15_000;
 const originalBindings = new WeakMap();
 const currentDirectBindings = new WeakMap();
 const latestListingRefresh = new WeakMap();
@@ -59,7 +58,7 @@ export function renderPicker(picker, element, openDialog) {
       event.preventDefault();
       event.stopPropagation();
     });
-    button.addEventListener("click", event => {
+    button.addEventListener("click", async event => {
       event.preventDefault();
       event.stopPropagation();
       if (!canConvert(picker) || picker.target !== directory || !button.isConnected
@@ -70,11 +69,16 @@ export function renderPicker(picker, element, openDialog) {
       const callback = picker.callback;
       const guard = binding && guardField(binding.field, binding.form, () => liveBinding(picker) === binding
         && picker.callback === callback && (binding.direct || typeof callback === "function"));
-      openDialog({
-        path, name, source, directory, document, hasField: Boolean(binding), dispose: () => guard?.dispose(),
-        finish: (path, useField, report) => finishInPicker({picker, source, directory}, useField, report,
-          () => guard ? guard.apply(() => selectFile(picker, path, callback)) : {status: "unavailable"})
-      });
+      try {
+        await openDialog({
+          path, name, source, directory, document, hasField: Boolean(binding), dispose: () => guard?.dispose(),
+          finish: (path, useField, report) => finishInPicker({picker, source, directory}, useField, report,
+            () => guard ? guard.apply(() => selectFile(picker, path, callback)) : {status: "unavailable"})
+        });
+      } catch (error) {
+        guard?.dispose();
+        throw error;
+      }
     });
     row.prepend(button);
   }

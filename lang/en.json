@@ -61,6 +61,8 @@
       "fieldChanged": "The original field changed and was left as edited."
     },
     "tile": {
+      "browseTimeout": "Timed out waiting for the User Data folder listing.",
+      "dialogOpenFailed": "Could not open the KTX2 conversion dialog.",
       "sourceUnavailable": "Could not verify this WebP in its User Data folder.",
       "writeUnavailable": "Could not verify upload permission for this User Data folder."
     }

@@ -1,5 +1,5 @@
 import {nativeUploader, supportsUploadFilename} from "./native-upload.mjs";
-import {untilAborted} from "./wait-for-reply.mjs";
+import {PICKER_REPLY_MS, untilAborted} from "./wait-for-reply.mjs";
 
 // Compare complete, decoded segments. Reject anything the browser or native
 // storage could interpret as a separator, URL, pattern or different directory.
@@ -46,12 +46,18 @@ export async function resolveTileSource(current, type, allowUpload, signal) {
   if (!createSibling?.canWrite("data", directory)) return {error: "writeUnavailable"};
 
   let listing;
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), PICKER_REPLY_MS);
   try {
-    listing = await untilAborted(Picker.browse("data", directory, {wildcard: false}), signal);
+    const observation = AbortSignal.any([signal, deadline.signal]);
+    listing = await untilAborted(Picker.browse("data", directory, {wildcard: false}), observation);
   } catch {
     return {error: "sourceUnavailable"};
+  } finally {
+    clearTimeout(timer);
   }
   signal.throwIfAborted();
+  if (deadline.signal.aborted) return {error: "browseTimeout"};
   if (parentOf(listing?.target) !== file.parent || !Array.isArray(listing?.files)) return {error: "sourceUnavailable"};
   const root = foundry.utils.getRoute("");
   const matches = listing.files.filter(member => {

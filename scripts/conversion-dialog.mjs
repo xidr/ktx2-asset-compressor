@@ -413,12 +413,7 @@ class ConversionDialog extends foundry.applications.api.DialogV2 {
 }
 
 export async function openConversionDialog(context, services) {
-  try {
-    return await new ConversionDialog(context, services).render({
-      force: true, window: {windowId: context.document.defaultView.id}
-    });
-  } catch (error) {
-    context.dispose();
-    throw error;
-  }
+  return new ConversionDialog(context, services).render({
+    force: true, window: {windowId: context.document.defaultView.id}
+  });
 }

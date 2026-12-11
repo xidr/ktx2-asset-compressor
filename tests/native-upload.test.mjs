@@ -108,6 +108,21 @@ test("stock distinguishes rejection, malformed replies, gateways, redirects and 
   }
 });
 
+test("Row writer setup uses the displayed custom picker without reading its static browse getter", async () => {
+  const {Stock, picker, calls, requests} = environment();
+  class Custom extends Stock {
+    static get browse() { throw Error("Listing unavailable"); }
+  }
+  CONFIG.ux.FilePicker = Custom;
+  Object.setPrototypeOf(picker, Custom.prototype);
+  const writer = nativeUploader(picker);
+  assert.equal(writer.canWrite(destination.source, destination.directory), true);
+  assert.deepEqual(await writer(destination, bytes), {status: "created", path: destination.path});
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].writer, Custom);
+  assert.deepEqual(requests, []);
+});
+
 test("configured, independent and patched pickers retain their own upload authority", async () => {
   for (const change of ["configured", "independent", "upload", "url", "storage", "browse", "instance", "foreign", "build"]) {
     const {picker, Stock, requests, calls} = environment();
@@ -837,6 +852,27 @@ test("Tile preflight proves local membership and the actual destination grant wi
       };
       assert.equal((await resolve("modules/private/tile.webp")).error, "writeUnavailable");
       assert.deepEqual(listings, []);
+    });
+    await t.test("Tile browse deadline releases the abort listener before the late socket reply", async t => {
+      const {requests} = setup();
+      let reply;
+      game.socket.emit = (_event, _data, _options, callback) => { reply = callback; };
+      t.mock.timers.enable({apis: ["setTimeout"]});
+      const controller = new AbortController();
+      let result;
+      const pending = resolveTileSource(current, "image", true, controller.signal).then(value => { result = value; });
+      try {
+        t.mock.timers.tick(15_001);
+        await nextTurn();
+        assert.deepEqual(result, {error: "browseTimeout"});
+        assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+        reply({target: directory, files: [member]});
+        await pending;
+        assert.deepEqual(requests, []);
+      } finally {
+        controller.abort();
+        await pending.catch(() => {});
+      }
     });
     await t.test("writer changed while awaiting static browse and abandoned replies cannot open a dialog", async () => {
       setup();

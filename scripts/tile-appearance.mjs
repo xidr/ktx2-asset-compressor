@@ -43,14 +43,14 @@ export function renderTileAction(sheet) {
       pending.controller.abort();
       pending = undefined;
     }
-    button.disabled = Boolean(pending) || !editable() || field.noupload || !tileWebP(field.value);
+    button.disabled = Boolean(pending && !pending.opening) || !editable() || field.noupload || !tileWebP(field.value);
   }
   async function activate() {
-    if (pending || !editable() || field.noupload || !tileWebP(field.value)) return refresh();
+    if ((pending && !pending.opening) || !editable() || field.noupload || !tileWebP(field.value)) return refresh();
     const document = field.ownerDocument;
     const guard = guardField(field, form, () => editable() && origins.get(sheet) === origin
       && field.ownerDocument === document);
-    const request = pending = {controller: new AbortController(), value: field.value};
+    const request = pending = {controller: new AbortController(), value: field.value, opening: false};
     refresh();
     let handedOff = false;
     try {
@@ -61,9 +61,8 @@ export function renderTileAction(sheet) {
         return;
       }
       const {createSibling, ...source} = result;
-      pending = undefined;
+      request.opening = true;
       refresh();
-      handedOff = true;
       await openConversionDialog({
         ...source, document, hasField: true, dispose: guard.dispose,
         async finish(path, useField, report) {
@@ -75,9 +74,11 @@ export function renderTileAction(sheet) {
           }
         }
       }, {createSibling});
+      handedOff = true;
     } catch {
-      if (!request.controller.signal.aborted && guard.status() === "available") {
-        ui.notifications.error(game.i18n.localize("ktx2-asset-compressor.tile.writeUnavailable"));
+      if (request === pending && guard.status() === "available") {
+        const reason = request.opening ? "dialogOpenFailed" : "writeUnavailable";
+        ui.notifications.error(game.i18n.localize("ktx2-asset-compressor.tile." + reason));
       }
     } finally {
       if (!handedOff) guard.dispose();

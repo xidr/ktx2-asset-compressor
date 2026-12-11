@@ -1672,6 +1672,128 @@ async function tileJob(t, options) {
 
 const tileButton = page => page.locator("#tileA .ktx2-tile-action");
 
+// Installed after render, so these signals belong to the per-activation field observers.
+async function observeActivationGuards(page) {
+  await page.evaluate(() => {
+    window.guardSignals = [];
+    const add = fieldA.addEventListener;
+    fieldA.addEventListener = function(type, listener, options) {
+      if (type === "input") guardSignals.push(options.signal);
+      return add.call(this, type, listener, options);
+    };
+  });
+}
+
+test("Row writer setup releases the guard on failure and retries with the displayed row", async t => {
+  const {page, reads} = await jobFixture(t);
+  await observeActivationGuards(page);
+  await page.evaluate(() => {
+    const provider = picker.constructor;
+    window.CONFIG = {ux: {FilePicker: provider}};
+    const upload = provider.upload;
+    Object.defineProperty(provider, "upload", {configurable: true, get() { throw Error("Writer unavailable"); }});
+    window.restoreWriter = () => Object.defineProperty(provider, "upload", {configurable: true, value: upload});
+    Object.defineProperty(provider, "browse", {get() { throw Error("Listing unavailable"); }});
+  });
+  await open(page);
+  assert.deepEqual(await page.evaluate(() => [guardSignals.map(s => s.aborted), previews.length, uploads.length,
+    workerRequests.length, selections]), [[true], 0, 0, 0, []]);
+  assert.deepEqual(reads, []);
+  await page.evaluate(() => restoreWriter());
+  await open(page);
+  await ready(page);
+  assert.deepEqual(reads, ["http://fixture.test" + source]);
+  assert.equal(await page.locator('dialog [data-path="source"]').textContent(), source);
+  await page.evaluate(() => dialog.close());
+  assert.deepEqual(await page.evaluate(() => [guardSignals.map(s => s.aborted), uploads.length, selections]),
+    [[true, true], 0, []]);
+});
+
+test("Tile browse deadline restores the action and ignores the expired reply during a retry", installedPicker, async t => {
+  const {page, reads} = await tileJob(t);
+  await observeActivationGuards(page);
+  await page.clock.install();
+  await page.evaluate(() => { window.holdTileBrowse = true; });
+  const button = tileButton(page);
+  await button.click();
+  await page.evaluate(() => { window.expiredReply = releaseBrowse; renderTile(sheetA); });
+  assert.ok(await button.isDisabled());
+  await page.clock.fastForward(15_001);
+  assert.ok(await button.isEnabled());
+  assert.deepEqual(await page.getByRole("alert").allTextContents(), ["Timed out waiting for the User Data folder listing."]);
+  assert.deepEqual(await page.evaluate(() => guardSignals.map(s => s.aborted)), [true]);
+
+  await button.click();
+  await page.evaluate(() => expiredReply());
+  assert.ok(await button.isDisabled());
+  assert.deepEqual(await page.evaluate(() => [tileListings.length, previews.length, workerRequests.length,
+    uploads.length, tileChanges, guardSignals.map(s => s.aborted)]), [2, 0, 0, 0, [], [true, false]]);
+  assert.deepEqual(reads, []);
+  await page.evaluate(() => releaseBrowse());
+  await ready(page);
+  assert.equal(await page.getByRole("alert").count(), 1);
+  assert.equal(await page.getByRole("dialog").count(), 1);
+  assert.deepEqual(reads, ["http://fixture.test" + source]);
+});
+
+for (const [stage, locale, expected] of [
+  ["construction", "en", "Could not open the KTX2 conversion dialog."],
+  ["render", "ru", "Не удалось открыть окно преобразования в KTX2."]
+]) {
+  test(`Tile dialog launch reports active ${stage} failure in ${locale} and permits retry`, installedPicker, async t => {
+    const {page, reads} = await tileJob(t, {locale});
+    await observeActivationGuards(page);
+    await page.evaluate(stage => {
+      const owner = stage === "construction" ? crypto : foundry.applications.api.DialogV2.prototype;
+      const key = stage === "construction" ? "randomUUID" : "render";
+      const original = owner[key];
+      owner[key] = () => { throw Error("launch failed"); };
+      window.restoreLaunch = () => { owner[key] = original; };
+    }, stage);
+    const button = tileButton(page);
+    await button.click();
+    assert.deepEqual(await page.getByRole("alert").allTextContents(), [expected]);
+    assert.deepEqual(await page.evaluate(() => [guardSignals.map(s => s.aborted), workerRequests.length, uploads.length, tileChanges]),
+      [[true], 0, 0, []]);
+    assert.deepEqual(reads, []);
+    assert.ok(await button.isEnabled());
+    await page.evaluate(() => restoreLaunch());
+    await button.click();
+    await ready(page);
+    assert.deepEqual(reads, ["http://fixture.test" + source]);
+    assert.equal(await page.getByRole("alert").count(), 1);
+  });
+}
+
+test("Tile dialog launch ignores delayed failures after supersession, edit or closure", installedPicker, async t => {
+  const {page, reads} = await tileJob(t);
+  await observeActivationGuards(page);
+  await page.evaluate(() => {
+    window.rejectLaunch = [];
+    foundry.applications.api.DialogV2.prototype.render = () =>
+      new Promise((_resolve, reject) => rejectLaunch.push(() => reject(Error("render failed"))));
+  });
+  const button = tileButton(page);
+  await button.click();
+  await button.click();
+  await page.evaluate(() => rejectLaunch[0]());
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await page.evaluate(() => {
+    const original = fieldA.value;
+    fieldA.value = "maps/edited.webp";
+    fieldA.value = original;
+    rejectLaunch[1]();
+  });
+  const edits = await page.evaluate(() => [...tileChanges]);
+  await button.click();
+  await page.evaluate(() => { closeTile(sheetA); renderTile(sheetA); rejectLaunch[2](); });
+  assert.ok(await button.isEnabled());
+  assert.equal(await page.getByRole("alert").count(), 0);
+  assert.deepEqual(await page.evaluate(() => [guardSignals.slice(0, 3).map(s => s.aborted),
+    workerRequests.length, uploads.length, tileChanges]), [[true, true, true], 0, 0, edits]);
+  assert.deepEqual(reads, []);
+});
+
 for (const [locale, label, saved, changed] of [
   ["en", "Convert to KTX2", `Saved ${output} (0.000003 MB).`, "The original field changed and was left as edited."],
   ["ru", "Преобразовать в KTX2", `Сохранён файл ${output} (0,000003 МБ).`, "Исходное поле изменилось. В нём сохранено ваше значение."]
