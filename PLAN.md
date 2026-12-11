@@ -25,3 +25,7 @@ The user accepted all four findings from the independent CLI review of bd270dc. 
 4. Verify ETC1S decoded colors, orientation and alpha at distinguishable landmarks on all applicable mips, including small levels using suitable lossy reference tolerances. Ensure the comparison can detect an incorrect lower mip. Use the existing source reference and bounded checks.
 
 Retest affected files and qualification results, including the 12800-square synthetic and representative artwork in both mip modes if the writer changes. The GURPS world full-size GM/player release checks remain pending at the user's request.
+
+### Lower-mip color follow-up
+
+The independent review of 8a3cdd2 verified fixes 1–3 and reproduced an unresolved case of the already approved fix 4. In long-on mip 7 (101 × 4), swapping red and blue for every sampled pixel passes even where both independent references agree. Tighten mixed-mip comparisons at locally reliable landmarks, retain a measured fallback for genuinely ambiguous samples, and add an explicit negative control for the reproduced channel swap. Keep the existing vertical reversal test. Prove that the healthy cutoff and long rectangle still pass in both mipmap modes, with the altered lower mip rejected. Use a fresh Difficult CLI builder and independent read-only reviewer.
