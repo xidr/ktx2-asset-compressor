@@ -14,3 +14,14 @@ Expected files include scripts/preferences.mjs, conversion-dialog.mjs, encoder.m
 ## Batch 2, separate authorization
 
 5. After Batch 1 fixes the shipping writers, use inspection metadata and per-route/preset/mipmap calibration on complete file lengths. Split by original art family, freeze the profile, then evaluate held-out families. Recommend at least 30 independent originals per calibration interval and 30 per evaluation group, at least 90% coverage of displayed ranges, 80% availability, and upper bound at most three times the positive lower bound. Show Estimate unavailable for unqualified groups. Verify zero conversions/uploads on open and edits, updates for Preset, Mipmaps and Restore, no recomputation for field use, and matching save confirmation with actual decimal MB. Batch 2 implementation is outside the present assignment.
+
+## Accepted Batch 1 review fixes
+
+The user accepted all four findings from the independent CLI review of bd270dc. Use a fresh Difficult CLI builder and then a fresh read-only CLI reviewer.
+
+1. Before transfer, reject even a structurally complete Compact frame if it fails to inflate to exactly the required UASTC block length. Use bounded streaming/counted output to preserve large-map memory behavior. Cover the complete empty frame for a 4×4 mip declaring 16 bytes, localized Compact failure, zero fallback, uploads and field changes.
+2. Validate ETC1S global codebooks and tables using the existing Basis transcoder initialization before transfer. Close and delete its file on every exit. Cover the same-length table corruption reproduced by the reviewer.
+3. Qualify 4096×3072 and 13000×512 in both mipmap modes with the exact on-disk shipping worker and packer served verbatim. Keep the memory instrumentation as a separately identified pass and compare complete output hashes with the unmodified runs. Record the hashes of resources actually served.
+4. Verify ETC1S decoded colors, orientation and alpha at distinguishable landmarks on all applicable mips, including small levels using suitable lossy reference tolerances. Ensure the comparison can detect an incorrect lower mip. Use the existing source reference and bounded checks.
+
+Retest affected files and qualification results, including the 12800-square synthetic and representative artwork in both mip modes if the writer changes. The GURPS world full-size GM/player release checks remain pending at the user's request.
