@@ -5,6 +5,10 @@ function visible(rgba) {
   return rgba.map((value, c) => c === 3 ? value : value * rgba[3] / 255);
 }
 
+function isMixedMip({w, h}) {
+  return w < 32 || h < 8;
+}
+
 function compareLandmarks(levels, rawLevels) {
   assert.equal(levels.length, rawLevels.length);
   return levels.map(({w, h, samples}, i) => {
@@ -23,10 +27,12 @@ function compareLandmarks(levels, rawLevels) {
     }
 
     const top = h >> 2, bottom = h - 1 - top, left = w >> 3;
-    const mixed = w < 32 || h < 8;
+    const mixed = isMixedMip(levels[i]);
     const single = w === 1 && h === 1;
     const rgbTolerance = single ? 20 : 32;
     const alphaTolerance = single ? 12 : 16;
+    const maxWebpRGBError = single ? 32 : 72;
+    const maxWebpAlphaError = single ? 32 : 96;
     let checked = 0, filterChecks = 0, worstRGB = 0, worstAlpha = 0;
     for (const x of new Set([left, w >> 1, w - 1 - left])) {
       for (const y of new Set([top, bottom])) {
@@ -37,13 +43,13 @@ function compareLandmarks(levels, rawLevels) {
           const tolerance = c === 3 ? alphaTolerance : rgbTolerance;
           const error = Math.abs(actual[c] - source[c]);
           const label = `ETC1S mip ${i} (${x},${y}) channel ${c}: ${actual[c]} vs WebP ${source[c]}, UASTC ${sameFilter[c]}`;
-          // A channel within the WebP tolerance already agrees with the independent
-          // source. Consult the lossy same-filter encode only for larger deviations
-          // on mixed mips. The absolute WebP cap still applies to every such channel.
           const agreesWithSource = error <= tolerance;
           if (!agreesWithSource) {
-            assert.ok(mixed && error <= (single ? 32 : 96), label);
-            assert.ok(Math.abs(actual[c] - sameFilter[c]) <= (single ? tolerance : 64), label);
+            // A different mip filter can shift the local RGB reference. Allow
+            // the same color tolerance around that reference, with a WebP cap.
+            const controlTolerance = c === 3 && !single ? 64 : tolerance;
+            assert.ok(mixed && error <= (c === 3 ? maxWebpAlphaError : maxWebpRGBError), label);
+            assert.ok(Math.abs(actual[c] - sameFilter[c]) <= controlTolerance, label);
             filterChecks++;
           }
           if (c === 3) worstAlpha = Math.max(worstAlpha, error);
@@ -81,5 +87,14 @@ export function checkEtcLandmarks(levels, rawLevels) {
   });
   const inverted = levels.with(level, {...levels[level], samples: flipped});
   assert.throws(() => compareLandmarks(inverted, rawLevels), new RegExp(`ETC1S mip ${level} `));
-  return {levels: checked, rejectedInvertedMip: level};
+
+  // The center swatch still has distinct red and blue in the first mixed mip
+  // of both fixtures. Exercise the fallback with the references left intact.
+  const colorLevel = levels.findIndex((mip, i) => i > 0 && isMixedMip(mip));
+  assert.ok(colorLevel > 0, "Expected a mixed lower mip for the color control");
+  const colorMip = levels[colorLevel];
+  const swapped = colorMip.samples.map(({actual: [r, g, b, a], ...point}) => ({...point, actual: [b, g, r, a]}));
+  const recolored = levels.with(colorLevel, {...colorMip, samples: swapped});
+  assert.throws(() => compareLandmarks(recolored, rawLevels), new RegExp(`ETC1S mip ${colorLevel} .* channel [02]:`));
+  return {levels: checked, rejectedInvertedMip: level, rejectedRedBlueSwapMip: colorLevel};
 }
