@@ -88,7 +88,7 @@ test("stock distinguishes rejection, malformed replies, gateways, redirects and 
     [403, {error: "Forbidden"}, "load", {status: "rejected", reason: "Forbidden"}],
     [200, {status: "success", error: "Denied"}, "load", {status: "rejected", reason: "Denied"}],
     [504, {error: "Gateway timeout"}, "load"], [502, {status: "success", path: destination.path}, "load"],
-    [200, null, "load"], [200, [], "load"], [200, {path: destination.path}, "load"],
+    [200, false, "load"], [200, null, "load"], [200, [], "load"], [200, {path: destination.path}, "load"],
     [200, {status: "success", error: {text: "unknown"}, path: destination.path}, "load"],
     [200, {status: "success", path: destination.path}, "redirect"], [0, null, "error"],
     [0, null, "timeout"], [0, null, "abort"], [0, null, "dismiss"]
@@ -131,7 +131,8 @@ test("configured, independent and patched pickers retain their own upload author
     if (change === "build") game.release.build++;
     const create = nativeUploader(picker);
     assert.equal(create.measured, false, change);
-    await create(destination, bytes);
+    const reply = await create(destination, bytes);
+    if (writer === Custom || change === "upload") assert.deepEqual(reply, {status: "unconfirmed"}, change);
     assert.equal(requests.length, 0, change);
     assert.equal(calls.length, 1, change);
     assert.equal(calls[0].writer, writer);
@@ -141,6 +142,21 @@ test("configured, independent and patched pickers retain their own upload author
   const {Stock, picker} = environment();
   Stock.upload = Stock.browse;
   assert.equal(nativeUploader(picker).measured, false);
+});
+
+test("a custom writer's explicit error rejects the upload with its reason", async () => {
+  const {Stock, picker, calls, requests} = environment();
+  class Custom extends Stock {
+    static upload(source, directory, file) {
+      calls.push([source, directory, file.name]);
+      return {error: "Permission denied"};
+    }
+  }
+  Object.setPrototypeOf(picker, Custom.prototype);
+  CONFIG.ux.FilePicker = Custom;
+  assert.deepEqual(await nativeUploader(picker)(destination, bytes), {status: "rejected", reason: "Permission denied"});
+  assert.deepEqual(calls, [["data", "maps", destination.filename]]);
+  assert.deepEqual(requests, []);
 });
 
 test("preview freezes the writer and checks GM, permission and directory at dispatch", async () => {
@@ -286,6 +302,59 @@ async function installedFilePicker() {
   return new Function("ApplicationV2", "HandlebarsApplicationMixin", "SearchFilter", "FILE_PICKER_PUBLIC_DIRS",
     source.replace(/^import .*?;$/gm, "").replace("export default class", "return class"))(class {}, base => base, class {}, []);
 }
+
+test("installed promise fallback attributes false to the receiving upload method", {
+  skip: !process.env.FOUNDRY_INSTALL
+}, async t => {
+  const Stock = await installedFilePicker();
+  for (const [display, receiver, outcome] of [
+    ["stock", "stock", "denied"], ["inherited", "inherited", "denied"], ["inherited", "stock", "denied"],
+    ["stock", "custom", "stored"], ["custom", "custom", "stored"], ["forwarder", "custom", "stored"],
+    ["forwarder", "stock", "denied"], ["stock", "stock", "unverified build"]
+  ]) {
+    await t.test(`${display} to ${receiver}, ${outcome}`, async t => {
+      const {picker, requests} = environment(Stock);
+      foundry.utils.isSubclass = (type, base) => type === base || type.prototype instanceof base;
+      class Inherited extends Stock {}
+      class Forwarder extends Stock {
+        static upload(...args) { return super.upload(...args); }
+      }
+      Forwarder.upload.ktx2PrepareForwardV1 = () => true;
+      class Custom extends Stock {
+        static ktx2CanUploadTo(source, target) { return source === "data" && target === "maps"; }
+        static async upload(...args) { await super.upload(...args); return false; }
+      }
+      const providers = {stock: Stock, inherited: Inherited, custom: Custom, forwarder: Forwarder};
+      Object.setPrototypeOf(picker, providers[display].prototype);
+      CONFIG.ux.FilePicker = providers[receiver];
+      picker.browse = () => assert.fail("unexpected browse"); // Force even the stock picker onto its public method.
+      if (outcome === "unverified build") game.release.build++;
+      const errors = [];
+      globalThis.ui = {notifications: {error: reason => errors.push(reason)}};
+      globalThis._loc = key => key;
+      t.after(() => { delete globalThis._loc; delete globalThis.ui; });
+      const posts = [];
+      const files = new Map();
+      t.mock.method(globalThis, "fetch", async (url, {method, body}) => {
+        const file = body.get("upload");
+        const target = body.get("target");
+        posts.push([url, method, body.get("source"), target, file.name]);
+        if (outcome !== "stored") return Response.json({error: "Permission denied"}, {status: 403});
+        const path = target + "/" + file.name;
+        files.set(path, await file.arrayBuffer());
+        return Response.json({status: "success", path});
+      });
+      const create = nativeUploader(picker);
+      assert.equal(create.measured, false);
+      const reply = await create(destination, bytes);
+      assert.deepEqual(posts, [[Stock.uploadURL, "POST", "data", "maps", destination.filename]]);
+      assert.deepEqual(requests, []);
+      assert.deepEqual([...files], outcome === "stored" ? [[destination.path, bytes]] : []);
+      assert.deepEqual(errors, outcome === "stored" ? [] : ["Permission denied"]);
+      assert.deepEqual(reply, {status: outcome === "denied" ? "rejected" : "unconfirmed"});
+    });
+  }
+});
 
 test("installed deferred forwarding checks the frozen writer and grants after preparation", {
   skip: !process.env.FOUNDRY_INSTALL

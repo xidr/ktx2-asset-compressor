@@ -26,7 +26,6 @@ export function supportsUploadFilename(filename) {
 }
 
 function normalizeReply(reply) {
-  if (reply === false) return {status: "rejected"};
   if (typeof reply?.error === "string" && reply.error) return {status: "rejected", reason: reply.error};
   if (!reply?.error && reply?.status === "success" && typeof reply.path === "string") {
     return {status: "created", path: reply.path};
@@ -148,8 +147,9 @@ export function nativeUploader(picker) {
   }
   const entry = methods.get(captured)?.method;
   if (!entry || !methods.has(receiver)) return;
-  const stockDelegation = separate && game.release?.generation === 14 && game.release.build === 371
-    && entry === methods.get(Stock)?.method && declared(Stock, Stock, "upload");
+  const stockUpload = Stock && game.release?.generation === 14 && game.release.build === 371
+    && declared(Stock, Stock, "upload") ? methods.get(Stock)?.method : undefined;
+  const stockDelegation = separate && entry === stockUpload;
   // A split custom entry may resolve super.upload after an arbitrary wait. Only
   // its explicit preparation contract lets us keep the File until final dispatch.
   const needsPreparation = separate && !stockDelegation;
@@ -159,6 +159,12 @@ export function nativeUploader(picker) {
   const upload = methods.get(receiver).method;
   const userId = game.user?.id;
   const endpoint = stockEndpoint(picker);
+
+  function normalizeWriterReply(reply) {
+    // The installed stock writer returns false for a server error. An override owns its reply.
+    if (reply === false && upload === stockUpload) return {status: "rejected"};
+    return normalizeReply(reply);
+  }
 
   function canDispatch() {
     if (game.user?.isGM !== true || game.user.id !== userId || game.user.can?.("FILES_UPLOAD") !== true
@@ -197,7 +203,7 @@ export function nativeUploader(picker) {
     const file = new File([bytes], filename, {type: "image/ktx2"});
     if (endpoint) return measuredUpload(endpoint, source, directory, file, progress, observation, dispatch);
     const reply = dispatch(() => Reflect.apply(upload, receiver, [source, directory, file, {}, {notify: false}]));
-    return Promise.resolve(reply).then(normalizeReply);
+    return Promise.resolve(reply).then(normalizeWriterReply);
   }
   createSibling.measured = Boolean(endpoint);
   return createSibling;

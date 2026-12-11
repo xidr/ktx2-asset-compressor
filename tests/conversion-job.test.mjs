@@ -58,7 +58,8 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
       headers: {"content-length": String(input.length)}});
   });
   await page.evaluate(async ({realWorker, bound, input, directory, source, plain, jobUUID, measuredProgress}) => {
-    crypto.randomUUID = () => jobUUID;
+    window.uuidCalls = 0;
+    crypto.randomUUID = () => { window.uuidCalls++; return jobUUID; };
     const {openConversionDialog} = await import("/scripts/conversion-dialog.mjs");
     const {renderPicker} = await import("/scripts/file-picker.mjs");
     const row = picker.element.querySelector('[data-name="An Inn.WeBp"]');
@@ -76,7 +77,12 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
     fieldA.value = source;
     fieldB.value = "other.webp";
     window.persisted = source;
-    fieldA.form.addEventListener("submit", event => { event.preventDefault(); window.persisted = fieldA.value; });
+    window.tileSaves = 0;
+    fieldA.form.addEventListener("submit", event => {
+      event.preventDefault();
+      window.tileSaves++;
+      window.persisted = fieldA.value;
+    });
     if (!bound) fieldA.picker = undefined;
     picker.callback = (path, app) => {
       if (app !== fieldA.picker) throw Error("Wrong picker");
@@ -128,6 +134,7 @@ async function jobFixture(t, {realWorker = false, bound = true, locale = "en", b
             return resolve(false);
           }
           files.set(destination.path, bytes);
+          if (kind === "stored then false") return resolve(false);
           if (kind === "silent") {
             window.confirmLate = () => resolve({status: "success", path: destination.path});
             window.rejectLate = () => reject(Error("Connection lost"));
@@ -334,7 +341,7 @@ test("the picker inspects the captured URL once and Convert sends real KTX2 byte
   assert.equal(await status(page).textContent(), `Saved ${output} (${bytes.length / 1_000_000} MB).`);
   assert.equal(await page.getByLabel("Preset").inputValue(), "uastc");
   await page.evaluate(() => fieldA.form.requestSubmit());
-  assert.equal(await page.evaluate(() => persisted), output);
+  assert.deepEqual(await page.evaluate(() => [persisted, tileSaves]), [output, 1]);
 });
 
 for (const [locale, width, height] of [["en", 12801, 960], ["ru", 960, 12801]]) {
@@ -1077,12 +1084,13 @@ for (const scenario of ["unchecked", "standalone", "closed tile", "replaced pick
     const applied = scenario === "listing failure" || scenario === "dismissed picker";
     if (applied) await page.waitForFunction(path => fieldA.value === path, output);
     else await page.waitForFunction(() => renders > 0);
-    assert.deepEqual(await page.evaluate(() => [uploads.length, fieldA.value, fieldB.value, persisted, files.size, renders]),
-      [1, applied ? output : source, "other.webp", source, 3, ["listing failure", "dismissed picker"].includes(scenario) ? 0 : 1]);
+    assert.deepEqual(await page.evaluate(() => [uploads.length, fieldA.value, fieldB.value, persisted, tileSaves, files.size, renders]),
+      [1, applied ? output : source, "other.webp", source, 0, 3, ["listing failure", "dismissed picker"].includes(scenario) ? 0 : 1]);
+    if (scenario === "unchecked") assert.deepEqual(await page.evaluate(() => selections), []);
   });
 }
 
-for (const kind of ["denied", "collision", "lost", "missing", "empty", "ambiguous", "mismatch"]) {
+for (const kind of ["denied", "stored then false", "collision", "lost", "missing", "empty", "ambiguous", "mismatch"]) {
   test(`upload result ${kind} retains the field and sends one request`, async t => {
     const {page, input} = await jobFixture(t, {locale: kind === "lost" ? "ru" : "en"});
     if (kind === "collision") await page.evaluate(path => files.set(path, [77]), output);
@@ -1090,14 +1098,23 @@ for (const kind of ["denied", "collision", "lost", "missing", "empty", "ambiguou
     await page.evaluate(() => dialog.close());
     await page.evaluate(kind => answer(kind), kind);
     await page.waitForFunction(() => document.querySelector("progress").hidden);
-    const expected = {denied: "Upload rejected. Permission denied", collision: "Upload rejected.",
+    const expected = {denied: "Upload rejected. Permission denied",
       lost: `Создание файла не подтверждено. Проверьте путь ${output} в окне выбора файла. Connection lost`};
     assert.equal(await status(page).textContent(), expected[kind] ?? `Creation unconfirmed. Check ${output} in the File Picker.`);
+    assert.deepEqual(await page.locator("dialog dd[data-path]").allTextContents(), [source, decodeURIComponent(output)]);
     if (kind === "collision") assert.equal(await page.getByRole("alert").textContent(), "File exists");
-    await page.evaluate(() => dialog.element.querySelector("form").requestSubmit());
-    const surviving = kind === "denied" ? undefined : kind === "collision" ? [77] : [11, 22, 33];
-    assert.deepEqual(await page.evaluate(([source, output]) => [files.get(source), files.get(output),
-      fieldA.value, selections, browses, uploads.length], [source, output]), [input, surviving, source, [], [], 1]);
+    await attemptBlockedSubmit(page);
+    const result = await page.evaluate(([source, output]) => ({
+      sourceBytes: files.get(source), outputBytes: files.get(output), fileCount: files.size,
+      destinations: uploads.map(upload => upload.destination), uuidCalls, browses, renders, selections,
+      fields: [fieldA.value, fieldB.value], persisted, tileSaves
+    }), [source, output]);
+    const outputBytes = kind === "denied" ? undefined : kind === "collision" ? [77] : [11, 22, 33];
+    assert.deepEqual(result, {
+      sourceBytes: input, outputBytes, fileCount: outputBytes ? 3 : 2,
+      destinations: [{directory, source: "data", filename, path: output}], uuidCalls: 1,
+      browses: [], renders: 0, selections: [], fields: [source, "other.webp"], persisted: source, tileSaves: 0
+    });
     await page.evaluate(() => dialog.close());
     assert.equal(await page.locator("dialog").count(), 0);
   });
