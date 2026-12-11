@@ -1,6 +1,6 @@
 # Installed conversion audit fixes
 
-Approved for three separately reviewed batches. Use separate CLI sessions for each Difficult builder and read-only reviewer. The planner owns Git writes and this plan. Only batch 1 is authorized to start. Report its tested commit, checks and review before batch 2.
+Approved for three separately reviewed batches. Use separate CLI sessions for each Difficult builder and read-only reviewer. The planner owns Git writes and this plan. Batch 1 passed independent review at `58124c2`. The user approved batch 2 with a fresh Difficult CLI builder and separate CLI reviewer. Report its tested commit, checks and review before batch 3.
 
 - Checkout `/opt/foundry-dev/foundrydata/Data/modules/ktx2-asset-compressor/.worktree/conversion-audit-fixes`
 - Branch `task/conversion-audit-fixes`, runtime base `b292cda`, Foundry 14.371
