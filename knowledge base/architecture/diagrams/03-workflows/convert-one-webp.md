@@ -10,6 +10,8 @@ tags: [architecture, workflow, file-picker, ktx2]
 
 **Accepted workflow.** An existing tile references `maps/inn.webp` in writable User Data. The GM wants to preview and create a fresh `maps/inn-<uuid>.ktx2` and use it on that tile. The dialog owns the conversion and the picker owns the original field. [Level 2 owners](../02-subsystems/webp-conversion-owners.md) · [Feature requirements](../../../features/convert-a-webp-from-the-file-picker.md)
 
+The planned shortcut beside the Tile Appearance texture field starts from the current form value. Its adapter verifies writable storage before joining this workflow and handles the optional field assignment after confirmation. The sequence below follows the existing row action. [Both entry paths](../../foundry-integration.md#tile-appearance-action)
+
 The dialog reads and inspects the compressed source on open. The sequence follows an eligible WebP through conversion. Encoding starts on Convert. [Original-resolution preflight and worker contract](../04-component-implementation/conversion-contracts.md#size-preflight-and-encoding)
 
 Each dialog generates its UUID when preparing the preview. In this sequence, UUID represents the full value shown to the GM. [Native upload integration](../../architecture-delivery-plan.md#native-upload-integration)

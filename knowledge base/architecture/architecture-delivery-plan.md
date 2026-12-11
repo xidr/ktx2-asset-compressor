@@ -19,6 +19,13 @@ The first caller is an existing tile’s native texture picker on Foundry 14.371
 - [x] Verify GM conversion, field selection, normal tile save and dismissal, and rendering after reload on the deployed module. [Live pilot results](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
 - [x] Verify player rendering after reload and GM-only controls under the world’s normal permissions in an isolated player session. Record console observations. [Live pilot results](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09)
 
+## Direct conversion from Tile Appearance
+
+From `0076a51`, add the GM shortcut beside the native texture field. First make the dialog accept either origin and verify the existing picker-row callers. Then wire the Tile entry through the configured FilePicker’s exact directory listing and destination permission checks. Both entries must protect edits made to the original field while the job runs. Existing tiles, textures and preferences need no migration. [Decision](../decisions/2026-12-11-tile-appearance-conversion.md) · [Entry contracts](foundry-integration.md#tile-appearance-action)
+
+- [ ] Verify both origins, permission changes and late completion in the browser fixtures.
+- [ ] Run the two-entry GM/player Save and dismissal trial on Foundry 14.371. The earlier pilot covered the picker row. [Planner acceptance checks](foundry-integration.md#planner-acceptance-checks)
+
 ## Next conversion workflow at 8801ee0
 
 This table records the scheduling decisions at that revision. The later audit fixes have [dated review and suite results](../features/convert-a-webp-from-the-file-picker.md#audit-fix-verification-on-2026-12-11). Compact public-release qualification remains open under its [separate release criteria](large-map-supercompression.md#qualification-and-release).
