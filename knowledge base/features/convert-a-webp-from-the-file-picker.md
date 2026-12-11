@@ -1,5 +1,5 @@
 ---
-title: Convert a WebP from the File Picker
+title: Convert a WebP from Tile Appearance or the File Picker
 created: 2026-12-09
 updated: 2026-12-11
 tags: [feature, file-picker, ktx2]
@@ -7,7 +7,7 @@ status: done
 source: Maintainer discussion and live Foundry checks, December 2026
 ---
 
-# Convert a WebP from the File Picker
+# Convert a WebP from Tile Appearance or the File Picker
 
 ## Request
 
@@ -17,17 +17,17 @@ A GM can convert one static WebP in a writable Foundry User Data folder to a sib
 
 | Action | Expected result |
 |---|---|
-| Browse an eligible WebP as a GM | Each WebP row has a **Convert to KTX2** button in the native picker views. Follow Dynamic Token Mask’s row controls so clicking the button opens the dialog for that exact file and ordinary selection and dragging still work. Players can use converted assets and have no conversion action. |
+| Convert the current Tile Appearance texture as a GM | **Convert to KTX2** beside the editable texture field uses its current value, including an unsaved edit. The action verifies the exact WebP and writable local User Data directory before opening the dialog. A listing wait expires after 15 seconds and the GM can retry. An active dialog launch failure gives a localized reason and permits retry. [Tile preflight and launch](../architecture/foundry-integration.md#tile-appearance-action) |
+| Browse an eligible WebP as a GM | Each WebP row has a conversion button labeled **Convert {name} to KTX2**. It opens the dialog for that exact file and preserves ordinary selection and dragging. Players can render converted assets. |
 | Open the dialog | Preview the source and a fresh same-folder `<stem>-<uuid>.ktx2`. Keep that destination for the conversion. The initial and restored preset is **Compact KTX2 (UASTC + Zstandard)**. Single-pass files also offer **Smaller file (ETC1S)**. **Mipmaps** and **Use it in the current field** start checked. Conversion always retains the original WebP. |
 | Inspect a setting | The preset, mipmaps and field controls have immediate English or Russian accessible descriptions. Hover or focus for one second to show a floating hint. Opening or dismissing it keeps the dialog and its controls in place. Move onto the hint to keep reading, or click Mipmaps directly from the preset hint. Escape dismisses it and preserves focus and preferences. |
 | Preview a basename that native multipart upload would change | Show why the WebP must be renamed and disable **Convert**. Attempting to submit leaves the field and files intact and sends zero uploads. |
 | Change options, close the dialog and reopen it | Foundry remembers each change for this GM in this world, including the field checkbox, even when the GM closes the dialog before converting. **Restore defaults** displays and saves the original values. |
 | Press **Convert** | Start encoding only on this action. Show the current stage and a progress bar through reading, encoding and upload. Use an indeterminate bar when a stage cannot report measurable progress. Keep the picker responsive and prevent duplicate submissions from the dialog. |
 | Close the conversion dialog while it is running | During reading, encoding or deferred forwarding preparation, cancel promptly, notify the GM and release the worker or encoded bytes even if the provider never replies. After dispatch, keep the dialog open during active transfer and the initial confirmation wait. After two minutes without progress or acknowledgement, the GM can keep waiting or close the dialog. Closing ends observation and leaves the original field alone. A matching confirmation immediately displays the saved path and encoded size and allows Close. [Close behavior and acceptance checks](../architecture/diagrams/03-workflows/convert-one-webp.md#closing-a-running-dialog) |
-| Save the sibling KTX2 | After Foundry confirms the expected path, show the saved path and actual KTX2 size in localized decimal megabytes (1 MB = 1,000,000 bytes). Refresh the listing. Preserve dimensions, orientation and transparency. A larger output than the WebP is a valid result. |
-| Convert from a bound texture field | With the checkbox selected, fill that field with the saved KTX2 path. With it cleared, retain the previous value. The GM saves the parent form through its usual action. Other references keep their existing paths. |
+| Save the sibling KTX2 | After Foundry confirms the expected path, show the saved path and actual KTX2 size in localized decimal megabytes (1 MB = 1,000,000 bytes). The row action independently refreshes its relevant listing. Preserve dimensions, orientation and transparency. A larger output than the WebP is a valid result. |
+| Convert from a bound texture field | With **Use it in the current field** checked, fill the originating field once if its binding is still live, editable and unchanged. An edit away and back also prevents application. Report a changed or unavailable field alongside the saved path and size. Clearing the checkbox retains the existing field value. The native Tile **Save** persists the pending texture reference. Dismissal keeps the original reference and the uploaded sibling. |
 | Convert from a picker with no identifiable target | Disable the field option with a reason and preserve its remembered value. The GM can still create the sibling. |
-| Close the originating field during conversion | Finish the upload. If field use was requested, report the saved path, size and unavailable field. Leave other forms alone. |
 | Handle failure | Identify the failing stage and reason, including unsupported animation, unreadable input, encoding failure, denied upload or filename collision. Report a known rejection without retry. A missing, ambiguous or mismatched reply triggers zero retries, listing refreshes or field applications. If upload succeeded and field selection failed, report the saved path and the field error. |
 
 ### Large maps and device texture limits
@@ -75,3 +75,18 @@ The architecture audit at `7122ce1` examined runtime `b292cda`. Independent revi
 | `eb30fde` | After storage, a custom writer returned bare `false`. The stock promise fallback also returned `false` after storage followed by a gateway 504, and after a 403 denial. Each reported **Creation unconfirmed** at the frozen UUID, including after navigation. One dispatch produced zero retries, alternate names, refreshes, field selections or tile saves. The measured transport retained the authoritative 403 reason and reported rejection. Only a matching success could fill the requested live field once. The stored tile changed on normal GM save. [Native endpoint and picker tests](../../tests/native-foundry-upload.test.mjs) | 30 / 263 |
 
 Each full suite had zero failures and skipped the opt-in 208.3 MiB upload. The planner repeated the final suite with 263 passes and the same skip. Live-world GM and player checks remain pending at these revisions.
+
+### Tile Appearance verification on 2026-12-11
+
+Independent Difficult read-only CLI review approved `aa9a079` and all three fixes. The rebase onto `b74831a` changed workflow files only. Runtime and tests are byte-identical at `7d23d99`. The checks covered all 346 tests. `npm test` passed 345 with the gated slow upload skipped. The entry and native upload run passed 131, including that slow test. English and Russian catalogs matched all 60 keys and their placeholders. The focused checks covered expired browse and manual retry, row compatibility with a throwing custom browse getter, and localized dialog launch failure for a current origin. [Browser checks](../../tests/conversion-job.test.mjs) · [Upload adapter checks](../../tests/native-upload.test.mjs) · [Native upload checks](../../tests/native-foundry-upload.test.mjs)
+
+The live trial used Foundry 14.371 in the local GURPS world `gurps-4e-x-test`, host system `gurps-4e-x`, on loopback port 30000. Installed main `b74831a` differs from `0076a51` in workflow files only. All 20 task asset hashes matched the `7d23d99` candidate loaded only for isolated GM and player Chromium sessions. Uploads and world storage were real.
+
+| Role and action | Expected and observed result |
+|---|---|
+| GM converts from Tile Appearance and the native File Picker row, then dismisses or saves in separate operations | Each operation created one 1,597-byte UUID-named sibling and applied one native 128 × 64 preview on matching confirmation. The stored document still held the original value before **Save**. Dismissal kept the original reference. |
+| GM and player reload independently after each entry’s **Save** | The saved tile retained the KTX2 path and rendered with the correct 128 × 64 mesh in both sessions. |
+| GM edits the original Tile field before the matching receipt | The edit survived with zero native preview writes. The dialog reported the saved sibling and its decimal size, **0.001597 MB**. |
+| Player checks both entry points | Neither conversion action was visible. |
+
+The source WebP SHA-256 stayed `2fe06c69fb74346fe3fa864baac070f08ec160e0dfdde81de1bc79b60d27d415`. The only observed console issues were existing missing world PNGs. Batch 2 and the public 12,800-square GURPS release gate remain deferred. [Deferred release checks](../architecture/large-map-supercompression.md#deferred-client-and-live-world-release-checks)

@@ -21,10 +21,10 @@ The first caller is an existing tile’s native texture picker on Foundry 14.371
 
 ## Direct conversion from Tile Appearance
 
-From `0076a51`, add the GM shortcut beside the native texture field. First make the dialog accept either origin and verify the existing picker-row callers. Then wire the Tile entry through the configured FilePicker’s exact directory listing and destination permission checks. Both entries must protect edits made to the original field while the job runs. Existing tiles, textures and preferences need no migration. [Decision](../decisions/2026-12-11-tile-appearance-conversion.md) · [Entry contracts](foundry-integration.md#tile-appearance-action)
+The GM shortcut beside the native texture field shares the row action’s dialog. The Tile adapter verifies the exact directory membership and destination permission through the configured FilePicker. Both entries guard edits to the originating field while the job runs. [Decision](../decisions/2026-12-11-tile-appearance-conversion.md) · [Entry contracts](foundry-integration.md#tile-appearance-action)
 
-- [ ] Verify both origins, permission changes and late completion in the browser fixtures.
-- [ ] Run the two-entry GM/player Save and dismissal trial on Foundry 14.371. The earlier pilot covered the picker row. [Planner acceptance checks](foundry-integration.md#planner-acceptance-checks)
+- [x] Verify both origins in browser fixtures, including permission changes, late completion, preflight expiry and dialog launch recovery.
+- [x] Run the two-entry GM/player **Save** and dismissal trial on Foundry 14.371 with candidate `7d23d99` in isolated sessions. [Recorded test and live results](../features/convert-a-webp-from-the-file-picker.md#tile-appearance-verification-on-2026-12-11)
 
 ## Next conversion workflow at 8801ee0
 

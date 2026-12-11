@@ -10,7 +10,7 @@ tags: [architecture, file-picker, ktx2, conversion]
 
 **Accepted builder contracts.** The operation names below describe internal calls. File layout and private symbols are builder choices. The [tile workflow](../03-workflows/convert-one-webp.md) and [ownership decision](../../../decisions/2026-12-09-conversion-and-field-ownership.md) define the behavior these calls must deliver.
 
-For the planned Tile Appearance shortcut, the dialog takes its window and completion operation from the originating adapter. The picker row keeps the selection and listing operations below. The Tile adapter validates the current form value and supplies only a field operation. Both guard changes to the original field. [Entry contracts and verification](../../foundry-integration.md#tile-appearance-action)
+The dialog takes its window and completion operation from the originating adapter. The picker row keeps the selection and listing operations below. The Tile adapter validates the current form value and supplies the optional native field assignment. Both guard changes to the original field, including edits away and back. [Entry contracts and verification](../../foundry-integration.md#tile-appearance-action)
 
 | Operation and caller | Required input, guard and result | Observable check |
 |---|---|---|

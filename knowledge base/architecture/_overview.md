@@ -8,7 +8,7 @@ tags: [architecture, template]
 
 # Architecture
 
-The module adds a native File Picker row action, encodes a static WebP in the GM’s browser and saves a UUID-named KTX2 through Foundry upload. The [first conversion workflow](diagrams/03-workflows/convert-one-webp.md) follows the agreed [conversion owners](component-boundaries.md) through creation and optional field selection of a sibling texture. The [ownership decision](../decisions/2026-12-09-conversion-and-field-ownership.md) records the dialog and picker responsibilities. The [Level 4 contracts](diagrams/04-component-implementation/conversion-contracts.md) define the accepted inputs, outcomes, and builder checks.
+The module converts a static WebP from Tile Appearance or a native File Picker row. It encodes in the GM’s browser and saves a UUID-named KTX2 through Foundry upload. [Conversion workflow](diagrams/03-workflows/convert-one-webp.md) · [Component owners](component-boundaries.md) · [Original ownership decision](../decisions/2026-12-09-conversion-and-field-ownership.md) · [Component contracts](diagrams/04-component-implementation/conversion-contracts.md)
 
 ## Task index
 
@@ -47,5 +47,6 @@ The isolated native-upload checks and the Foundry 14.371 GM/player pilot passed.
 
 | Task or behavior | Status and revision | Entry points and owner | Evidence and gaps |
 |---|---|---|---|
+| Convert and preview a tile texture through either entry | Isolated GM/player sessions, `7d23d99`, Foundry 14.371 | Tile Appearance action and native File Picker row | Both entries previewed one matching sibling. Dismissal kept the original reference and **Save** persisted the KTX2 for both roles. [Tile trial](../features/convert-a-webp-from-the-file-picker.md#tile-appearance-verification-on-2026-12-11) |
 | Fill a tile texture field and save | Live module pilot, `59dd000`, Foundry 14.371 | Tile appearance form, native file input and document sheet | The GM saved and dismissed separate tile edits. Both roles rendered the saved texture after reload. [Tile entry point](diagrams/03-workflows/convert-one-webp.md#native-tile-entry-point) · [Pilot results](diagrams/03-workflows/convert-one-webp.md#live-module-pilot-on-2026-12-09) |
 | Create a local sibling under contention | Native source trace, Foundry 14.371 | Foundry upload and local User Data storage | [Storage assessment](diagrams/04-component-implementation/conversion-contracts.md#storage-evidence-and-shipping-condition). [Native upload integration](architecture-delivery-plan.md#native-upload-integration) records independent two-GM uploads on local User Data. |

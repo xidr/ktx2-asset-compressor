@@ -1,7 +1,7 @@
 ---
 title: KTX2 Asset Compressor knowledge index
 created: 2026-12-07
-updated: 2026-12-09
+updated: 2026-12-11
 tags: [index]
 status: active
 ---
@@ -14,8 +14,8 @@ Start here for the compressor’s design, module-specific records and acceptance
 
 | What do you need? | Where to start |
 |---|---|
-| Find the agreed conversion requirements and shipping condition | [Convert a WebP from the File Picker](features/convert-a-webp-from-the-file-picker.md) |
-| Follow the first planned conversion | [Convert one WebP to KTX2](architecture/diagrams/03-workflows/convert-one-webp.md) |
+| Find the agreed conversion requirements and live verification | [Convert a WebP from Tile Appearance or the File Picker](features/convert-a-webp-from-the-file-picker.md) |
+| Follow conversion through the native picker row | [Convert one WebP to KTX2](architecture/diagrams/03-workflows/convert-one-webp.md) |
 | Find the rules that apply to a change | [Project principles and adoption status](principles/_overview.md) |
 | Check for a recurring Foundry trap | [Shared Foundry gotchas](gotchas.md) |
 | Find a component owner, a caller, or a diagram | [Architecture task index](architecture/_overview.md#task-index) |
