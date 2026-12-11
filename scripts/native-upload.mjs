@@ -148,8 +148,13 @@ export function nativeUploader(picker) {
   if (!entry || !methods.has(receiver)) return;
   const stockDelegation = separate && game.release?.generation === 14 && game.release.build === 371
     && entry === methods.get(Stock)?.method && declared(Stock, Stock, "upload");
-  const dispatchClass = stockDelegation ? receiver : captured;
-  const upload = methods.get(dispatchClass).method;
+  // A split custom entry may resolve super.upload after an arbitrary wait. Only
+  // its explicit preparation contract lets us keep the File until final dispatch.
+  const needsPreparation = separate && !stockDelegation;
+  const preparation = () => Object.getOwnPropertyDescriptor(entry, "ktx2PrepareForwardV1")?.value;
+  const prepare = needsPreparation ? preparation() : undefined;
+  if (needsPreparation && typeof prepare !== "function") return;
+  const upload = methods.get(receiver).method;
   const userId = game.user?.id;
   const endpoint = stockEndpoint(picker);
 
@@ -160,26 +165,34 @@ export function nativeUploader(picker) {
     for (const [owner, {method, parent}] of methods) {
       if (owner.upload !== method || Object.getPrototypeOf(owner) !== parent) return false;
     }
-    return globalThis.CONFIG?.ux?.FilePicker === configured;
+    return (!prepare || preparation() === prepare) && globalThis.CONFIG?.ux?.FilePicker === configured;
   }
 
-  function createSibling({directory, source, filename}, bytes, progress, observation = {}) {
+  function canWrite(source, directory) {
+    if (!canDispatch()) return false;
+    const inPlace = picker.activeSource === source && picker.target === directory;
+    if (inPlace && picker.canUpload !== true) return false;
+    return (!prepare || permitsDestination(picker, captured, source, directory, inPlace, endpoint))
+      && permitsDestination(picker, receiver, source, directory, captured === receiver && inPlace, endpoint)
+      && (!endpoint || stockEndpoint(picker) === endpoint)
+      && canDispatch();
+  }
+
+  async function createSibling({directory, source, filename}, bytes, progress, observation = {}) {
     if (source !== "data" || typeof directory !== "string") return {status: "rejected"};
     try {
-      if (!canDispatch()) return {status: "rejected"};
-      const inPlace = picker.activeSource === source && picker.target === directory;
-      if (inPlace && picker.canUpload !== true) return {status: "rejected"};
-      // An override may write directly or forward through Foundry to CONFIG.
-      if ((separate && !stockDelegation && !permitsDestination(picker, captured, source, directory, inPlace, endpoint))
-        || !permitsDestination(picker, receiver, source, directory, captured === receiver && inPlace, endpoint)
-        || (endpoint && stockEndpoint(picker) !== endpoint)
-        || !canDispatch()) return {status: "rejected"};
+      if (!canWrite(source, directory)) return {status: "rejected"};
+      if (prepare) {
+        if (observation.signal?.aborted) return {status: "rejected"};
+        const ready = await Reflect.apply(prepare, captured, [source, directory]);
+        if (ready !== true || !canWrite(source, directory) || observation.signal?.aborted) return {status: "rejected"};
+      }
     } catch {
       return {status: "rejected"};
     }
     const file = new File([bytes], filename, {type: "image/ktx2"});
     if (endpoint) return measuredUpload(endpoint, source, directory, file, progress, observation);
-    return Promise.resolve(Reflect.apply(upload, dispatchClass, [source, directory, file, {}, {notify: false}])).then(normalizeReply);
+    return normalizeReply(await Reflect.apply(upload, receiver, [source, directory, file, {}, {notify: false}]));
   }
   createSibling.measured = Boolean(endpoint);
   return createSibling;

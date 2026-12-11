@@ -20,7 +20,7 @@ export async function loadInstalledFilePicker(page, installRoot) {
   }));
   await page.evaluate(async path => {
     const imports = {
-      "/client/applications/api/application.mjs": "data:text/javascript,export default class { constructor(options) { this.options = options } }",
+      "/client/applications/api/application.mjs": "data:text/javascript,export default class { constructor(options) { this.options = Object.freeze({...options}) } }",
       "/client/applications/api/handlebars-application.mjs": "data:text/javascript,export default base=>base",
       "/client/applications/ux/search-filter.mjs": "data:text/javascript,export default class {}",
       "@common/constants.mjs": "data:text/javascript,export const FILE_PICKER_PUBLIC_DIRS=[]"

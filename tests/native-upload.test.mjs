@@ -105,8 +105,8 @@ test("stock distinguishes rejection, malformed replies, gateways, redirects and 
   }
 });
 
-test("configured, captured and patched pickers retain their own upload authority", async () => {
-  for (const change of ["configured", "captured", "upload", "url", "storage", "browse", "instance", "foreign", "build"]) {
+test("configured, independent and patched pickers retain their own upload authority", async () => {
+  for (const change of ["configured", "independent", "upload", "url", "storage", "browse", "instance", "foreign", "build"]) {
     const {picker, Stock, requests, calls} = environment();
     class Custom extends Stock {
       static upload(...args) { calls.push({writer: this, args}); return false; }
@@ -116,7 +116,10 @@ test("configured, captured and patched pickers retain their own upload authority
       CONFIG.ux.FilePicker = writer = Custom;
       Custom.ktx2CanUploadTo = (source, directory) => source === "data" && directory === "maps";
     }
-    if (change === "captured") { Object.setPrototypeOf(picker, Custom.prototype); writer = Custom; }
+    if (change === "independent") {
+      Object.setPrototypeOf(picker, Custom.prototype);
+      CONFIG.ux.FilePicker = writer = Custom;
+    }
     if (change === "upload") Stock.upload = Custom.upload;
     if (change === "url") Object.defineProperty(Stock, "uploadURL", {get: () => "/module-endpoint"});
     if (change === "storage") Stock.browse = async () => ({files: []});
@@ -282,6 +285,94 @@ async function installedFilePicker() {
     source.replace(/^import .*?;$/gm, "").replace("export default class", "return class"))(class {}, base => base, class {}, []);
 }
 
+test("installed deferred forwarding checks the frozen writer and grants after preparation", {
+  skip: !process.env.FOUNDRY_INSTALL
+}, async t => {
+  const Stock = await installedFilePicker();
+  for (const change of ["authorized", "receiver grant", "display grant", "GM permission", "receiver class",
+    "receiver method", "preparation method", "preparation denied", "preparation throws", "dismissed"]) {
+    await t.test(change, async t => {
+      const {picker, calls, requests} = environment(Stock);
+      foundry.utils.isSubclass = (type, base) => type === base || type.prototype instanceof base;
+      const posts = [];
+      t.mock.method(globalThis, "fetch", async (url, {method, body}) => {
+        posts.push([url, method, body.get("source"), body.get("target"), body.get("upload").name]);
+        return Response.json({status: "success", path: body.get("upload").name});
+      });
+      globalThis._loc = key => key;
+      t.after(() => { delete globalThis._loc; });
+      const entered = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const controller = new AbortController();
+      let displayAllowed = true;
+      let receiverAllowed = true;
+      const permitsRoot = (source, directory) => source === "data" && directory === "";
+      class Display extends Stock {
+        get canUpload() { return displayAllowed; }
+        static ktx2CanUploadTo(...args) { return displayAllowed && permitsRoot(...args); }
+        static async prepare(...args) {
+          entered.resolve([this, ...args]);
+          await release.promise;
+          if (change === "preparation throws") throw Error("Provider unavailable");
+          return change !== "preparation denied";
+        }
+        static async upload(source, directory, ...rest) {
+          if (!await this.prepare(source, directory)) return false;
+          return super.upload(source, directory, ...rest);
+        }
+      }
+      Display.upload.ktx2PrepareForwardV1 = Display.prepare;
+      class Receiver extends Stock {
+        static ktx2CanUploadTo(...args) { return receiverAllowed && permitsRoot(...args); }
+        static upload(source, directory, file, body, options) {
+          calls.push([this, source, directory, file]);
+          return super.upload(source, directory, file, body, options);
+        }
+      }
+      Object.setPrototypeOf(picker, Display.prototype);
+      picker.sources.data.target = "";
+      CONFIG.ux.FilePicker = Receiver;
+      const create = nativeUploader(picker);
+      const frozen = {...destination, directory: "", path: destination.filename};
+      const pending = create(frozen, bytes, undefined, {signal: controller.signal});
+      assert.deepEqual(await entered.promise, [Display, "data", ""]);
+      assert.deepEqual(calls, []);
+      picker.sources.data.target = "tokens";
+      if (change === "receiver grant") receiverAllowed = false;
+      if (change === "display grant") displayAllowed = false;
+      if (change === "GM permission") game.user.can = () => false;
+      if (change === "receiver class") CONFIG.ux.FilePicker = class Replacement extends Receiver {};
+      if (change === "receiver method") Receiver.upload = () => calls.push("replacement");
+      if (change === "preparation method") Display.upload.ktx2PrepareForwardV1 = () => true;
+      if (change === "dismissed") controller.abort();
+      release.resolve();
+      const reply = await pending;
+      if (change === "authorized") {
+        assert.deepEqual(posts, [[Stock.uploadURL, "POST", "data", "", frozen.filename]]);
+        assert.equal(calls.length, 1);
+        const [[writer, source, directory, file]] = calls;
+        assert.deepEqual([writer, source, directory, file.name, await file.arrayBuffer()],
+          [Receiver, "data", "", frozen.filename, bytes]);
+        assert.deepEqual(reply, {status: "created", path: frozen.path});
+      } else {
+        assert.deepEqual([calls, posts], [[], []]);
+        assert.deepEqual(reply, {status: "rejected"});
+      }
+      assert.equal(picker.target, "tokens");
+      assert.deepEqual(requests, []);
+    });
+  }
+});
+
+test("opaque split override has no conversion writer", () => {
+  const {Stock, picker} = environment();
+  class Display extends Stock {
+    static upload(...args) { return Promise.resolve().then(() => super.upload(...args)); }
+  }
+  Object.setPrototypeOf(picker, Display.prototype);
+  assert.equal(nativeUploader(picker), undefined);
+});
+
 test("installed delegating upload freezes and authorizes its receiving provider", {
   skip: !process.env.FOUNDRY_INSTALL
 }, async t => {
@@ -306,14 +397,19 @@ test("installed delegating upload freezes and authorizes its receiving provider"
       }
       const entries = [];
       class ForwardingPicker extends RootPicker {
+        static prepare(source, directory) {
+          entries.push([this, source, directory]);
+          return true;
+        }
         static upload(...args) {
-          entries.push([this, args[0], args[1]]);
-          return super.upload(...args);
+          if (this.prepare(args[0], args[1])) return super.upload(...args);
+          return false;
         }
       }
       const directory = display === "stock" ? "maps" : "";
       if (display !== "stock") Object.setPrototypeOf(picker, RootPicker.prototype);
       if (display === "forwarding") {
+        ForwardingPicker.upload.ktx2PrepareForwardV1 = ForwardingPicker.prepare;
         Object.setPrototypeOf(picker, ForwardingPicker.prototype);
         if (navigate && decision !== "displayed live only") {
           ForwardingPicker.ktx2CanUploadTo = (source, target) => source === "data" && target === directory;
@@ -350,6 +446,11 @@ test("installed delegating upload freezes and authorizes its receiving provider"
       picker.sources.data.target = directory;
       assert.equal(picker.canUpload, true);
       const create = nativeUploader(picker);
+      if (display === "retained") {
+        assert.equal(create, undefined);
+        assert.deepEqual([checks, calls, requests], [[], [], []]);
+        return;
+      }
       if (navigate) picker.sources.data.target = "tokens";
       if (decision === "denied") grants.clear();
       if (decision === "replace method before dispatch") Receiver.upload = replacement;
@@ -361,7 +462,8 @@ test("installed delegating upload freezes and authorizes its receiving provider"
       assert.deepEqual(requests, []);
       assert.equal(reply.status, allowed ? "created" : "rejected");
       if (allowed || decision === "denied" || decision.endsWith("during permission")) {
-        assert.deepEqual(checks, [[Receiver, "data", directory]]);
+        const check = [Receiver, "data", directory];
+        assert.deepEqual(checks, display === "forwarding" && allowed ? [check, check] : [check]);
       }
       assert.equal(picker.target, navigate ? "tokens" : directory);
     });

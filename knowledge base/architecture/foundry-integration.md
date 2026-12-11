@@ -20,13 +20,15 @@ The first caller is an existing tile’s Appearance tab on Foundry 14.371. The [
 
 ## Upload permission for a custom FilePicker
 
-In Foundry 14.371, `client/applications/apps/file-picker.mjs` defines `FilePicker.upload`. When called on the configured class, it posts to that class’s `uploadURL`. On another class it delegates to `FilePicker.implementation.upload` with the configured class as receiver. This also happens when a displayed subclass overrides `upload(...args)` and calls `super.upload(...args)`. The adapter captures the displayed and configured classes and their static upload methods, including inherited methods used by `super`. It rechecks their identities after permission lookup, immediately before dispatch. [Upload adapter](../../scripts/native-upload.mjs)
+In Foundry 14.371, `client/applications/apps/file-picker.mjs` defines `FilePicker.upload`. When called on the configured class, it starts a POST to that class’s `uploadURL`. On another class it resolves `FilePicker.implementation.upload` at the time of the call. A displayed override can wait before calling `super.upload`. During the wait the configured class, its method or permission for the original folder can change. [Upload adapter](../../scripts/native-upload.mjs)
 
-The installed `canUpload` getter reads the instance’s current source and folder. It supplies permission for that picker while it shows the previewed destination. For the stock receiver the adapter can also evaluate the verified 14.371 getters against the captured destination, including package and root restrictions. A custom receiver needs its own destination-specific decision when another picker is displayed or the user has navigated.
+The row action captures the displayed and configured classes, their upload methods and the static prototype chains when it opens the dialog. With a single provider, the adapter calls that provider’s own upload method. With a verified stock forwarding entry it calls the captured configured writer directly. With a custom entry on a separate displayed class, Convert requires the forwarding extension described below.
 
-If the displayed and configured classes differ, the verified stock entry delegates directly to the configured class. A custom entry might write directly or forward to the configured class. The adapter requires permission for the frozen folder from both possible writers, then calls the displayed override once with its original receiver. After navigation both classes need evidence for the original destination. A provider with an independent writer can install its class as the configured FilePicker so that the displayed and receiving class coincide. The integration covers providers that preserve the checked source and directory and dispatch through those classes. A provider that chooses another writer or redirects the destination internally must enforce its own routing permissions. The storage service enforces the final write.
+**Destination permission.** A provider can expose its folder rule as a static `ktx2CanUploadTo(source, directory)` method. The adapter calls it synchronously with the provider class as `this` and the previewed destination (`"data"` and a directory string, including `""` for User Data root). A supplied method must return literal `true`. The current GM, `FILES_UPLOAD`, the picker’s upload option and an in-place picker denial also apply. The live `canUpload` getter supplies evidence for the displayed picker while it shows the original destination. For a stock receiver the adapter can project the verified 14.371 getters onto that destination, including package and root restrictions. A separate custom receiver, or a custom picker authorizing a folder after navigation, must provide its own destination-specific decision.
 
-A provider that already knows its folder permissions can expose that same lookup as a static `ktx2CanUploadTo(source, directory)` method on its receiving class. The compressor calls it synchronously with the receiver as `this` and the exact previewed arguments (`"data"` and a directory string, including `""` for User Data root). When provided, only literal `true` authorizes the destination. A denial, exception or unavailable decision stops the conversion before upload. The current GM, Foundry’s `FILES_UPLOAD` permission, the picker’s upload option and an in-place picker denial still apply. The adapter leaves the displayed folder alone.
+**Deferred forwarding.** A displayed provider can opt in by setting an own function-valued property `ktx2PrepareForwardV1` on its exact static `upload` function before the row opens. This designates the captured configured receiver’s `upload` as the terminal writer for conversion. The provider supplies all its pre-write behavior through this function. The adapter calls it once with the displayed class as `this` and only the two destination strings. It retains the file. The function can wait and must resolve or return literal `true` to proceed. A refusal or exception rejects the upload. A missing integration disables Convert.
+
+After preparation the adapter rechecks the GM and both providers’ grants for the original source and directory, checks the captured methods, preparation function and configured receiver again, then immediately passes the file to the captured receiver. A change of writer or method, withdrawal of permission or dismissal during preparation prevents dispatch. A matching receipt can fill the original live field once. The receiver owns the storage operation. If it queues another handoff internally, it must bind the writer and destination and enforce its own authorization at that later write. An independent provider can install its class as the configured picker and use its ordinary upload implementation.
 
 For example, a provider allowing conversions only in the User Data folder `maps` can install this picker at initialization. It uses its folder rule for both the native UI and conversion, and inherits Foundry’s upload method.
 
@@ -45,4 +47,25 @@ Hooks.once("init", () => {
 });
 ```
 
-The adapter tests exercise this example with the installed FilePicker and a synthetic POST. Writer spies cover an inherited entry and an override forwarding to `super.upload`, including method replacement during permission lookup. The row/dialog cases pause encoding, change the configured provider’s in-memory permission or writer, then check upload calls, the original field and the displayed folder. [Adapter checks](../../tests/native-upload.test.mjs) · [Row and dialog checks](../../tests/conversion-job.test.mjs)
+A displayed picker that already waits for a provider decision before forwarding can share that preparation with the conversion adapter. Here `folderAccess` is the displaying provider’s permission service. The configured receiver supplies its own destination permission independently.
+
+```js
+class ForwardingPicker extends foundry.applications.apps.FilePicker {
+  static ktx2CanUploadTo(source, directory) {
+    return folderAccess.allows(source, directory);
+  }
+
+  static async prepare(source, directory) {
+    await folderAccess.refresh();
+    return this.ktx2CanUploadTo(source, directory);
+  }
+
+  static async upload(source, directory, ...args) {
+    if (!await this.prepare(source, directory)) return false;
+    return super.upload(source, directory, ...args);
+  }
+}
+ForwardingPicker.upload.ktx2PrepareForwardV1 = ForwardingPicker.prepare;
+```
+
+The adapter tests load the installed FilePicker and pause a forwarding override at its provider decision. They exercise revocation, method and receiver replacement, and an authorized upload to the original root after navigation. The row/dialog cases check the resulting upload and field selection. The stock cases pause encoding and change the module’s `flags.canUpload` in place and after navigation to a writable User Data folder. [Adapter checks](../../tests/native-upload.test.mjs) · [Row and dialog checks](../../tests/conversion-job.test.mjs)

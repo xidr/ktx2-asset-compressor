@@ -721,24 +721,33 @@ for (const [kind, navigate, decision] of [
 ]) {
   test(`${kind} dispatch permission ${decision} ${navigate ? "after navigation" : "in place"} during encoding`,
     kind === "stock" ? installedPicker : {}, async t => {
-      const {page} = await jobFixture(t);
+      const {page, input} = await jobFixture(t);
+      const target = kind === "stock" ? "modules/art/maps" : directory;
+      const original = kind === "stock" ? target + "/" + source.split("/").pop() : source;
+      const expected = target + "/" + output.split("/").pop();
       const posts = [];
       await page.route("**/upload", async route => {
         const request = route.request();
         const form = await new Response(request.postDataBuffer(), {headers: request.headers()}).formData();
         posts.push([request.resourceType(), form.get("source"), form.get("target"), form.get("upload").name]);
-        await route.fulfill({json: {status: "success", path: output}});
+        await route.fulfill({json: {status: "success", path: expected}});
       });
-      if (kind === "stock") await loadInstalledFilePicker(page, process.env.FOUNDRY_INSTALL);
-      await page.evaluate(({kind, directory, decision}) => {
+      if (kind === "stock") {
+        await loadInstalledFilePicker(page, process.env.FOUNDRY_INSTALL);
+        await page.route("**/" + original, route => route.fulfill({contentType: "image/webp", body: Buffer.from(input)}));
+      }
+      await page.evaluate(({kind, directory, original, decision}) => {
         if (kind === "stock") {
           foundry.utils.getRoute = path => "/" + path;
           game.data = {files: {storages: ["data", "public"]}};
+          game.modules = new Map([["art", {flags: {canUpload: true}}]]);
           window.CONST = {IMAGE_FILE_EXTENSIONS: {webp: "image/webp"}};
           const app = new CONFIG.ux.FilePicker({type: "image", allowUpload: true, callback: picker.callback});
           app.element = picker.element;
           app.sources.data.target = directory;
+          app.element.querySelector('[data-name="tile:50% Keep.webp.WeBp"]').dataset.path = original;
           app.rendered = true;
+          fieldA.value = original;
           fieldA.picker = window.picker = app;
         } else {
           window.folderAllowed = true;
@@ -748,30 +757,37 @@ for (const [kind, navigate, decision] of [
           window.sharedUpload = async path => ({status: "success", path});
         }
         render();
-      }, {kind, directory, decision});
+      }, {kind, directory: target, original, decision});
+      assert.equal(await page.evaluate(() => picker.canUpload), true);
       await open(page);
       await convert(page);
       await page.waitForFunction(() => window.workerReply);
-      await page.evaluate(async ({kind, navigate, decision}) => {
-        if (kind === "stock") picker.options.allowUpload = decision === "allowed";
+      const allowed = decision === "allowed";
+      const grants = await page.evaluate(async ({kind, navigate, allowed}) => {
+        if (kind === "stock") game.modules.get("art").flags.canUpload = allowed;
         else window.folderAllowed = false;
+        const originalGrant = picker.canUpload;
         if (navigate) {
-          picker.activeSource = "public";
-          if (kind === "stock") picker.sources.public.target = "tokens";
-          else picker.target = "tokens";
+          if (kind === "stock") picker.sources.data.target = "tokens";
+          else {
+            picker.activeSource = "public";
+            picker.target = "tokens";
+          }
           render();
         }
+        const visibleGrant = picker.canUpload;
         workerReply();
         await dialog.submission;
-      }, {kind, navigate, decision});
-      const allowed = decision === "allowed";
-      assert.deepEqual(posts, allowed ? [["xhr", "data", directory, filename]] : []);
+        return [originalGrant, visibleGrant];
+      }, {kind, navigate, allowed});
+      assert.deepEqual(grants, [allowed, navigate || allowed]);
+      assert.deepEqual(posts, allowed ? [["xhr", "data", target, filename]] : []);
       assert.deepEqual(await page.evaluate(() => ({
         uploads: uploads.map(u => u.destination), browses, selections, field: fieldA.value,
         other: fieldB.value, source: picker.activeSource, target: picker.target
       })), {
-        uploads: [], browses: [], selections: allowed ? [output] : [], field: allowed ? output : source,
-        other: "other.webp", source: navigate ? "public" : "data", target: navigate ? "tokens" : directory
+        uploads: [], browses: [], selections: allowed ? [expected] : [], field: allowed ? expected : original,
+        other: "other.webp", source: navigate && kind === "custom" ? "public" : "data", target: navigate ? "tokens" : target
       });
       assert.match(await status(page).textContent(), allowed ? /^Saved / : /^Upload rejected\./);
     });
@@ -780,9 +796,11 @@ for (const [kind, navigate, decision] of [
 for (const [directory, navigate, decision, forwarding = false] of [
   ["maps", false, "denied"], ["maps", false, "unknown"],
   ["", false, "allowed"], ["", true, "denied"], ["", true, "allowed"], ["", true, "changed writer"],
-  ["", false, "changed receiver during check"], ["maps", false, "denied", true], ["", true, "allowed", true]
+  ["", false, "changed receiver during check"], ["maps", false, "denied", true], ["", true, "allowed", true],
+  ["", true, "revoked while forwarding", true], ["", true, "changed method while forwarding", true],
+  ["", true, "changed class while forwarding", true], ["", false, "opaque", true]
 ]) {
-  test(`installed FilePicker row checks the configured writer for ${directory || "root"} ${navigate ? "after navigation" : "in place"}: ${decision}${forwarding ? " via super.upload" : ""}`,
+  test(`installed FilePicker row checks the configured writer for ${directory || "root"} ${navigate ? "after navigation" : "in place"}: ${decision}${forwarding ? " through a delayed override" : ""}`,
     installedPicker, async t => {
       const {page, input} = await jobFixture(t);
       const basename = source.split("/").pop();
@@ -823,8 +841,16 @@ for (const [directory, navigate, decision, forwarding = false] of [
         }
         class ForwardingPicker extends DisplayedPicker {
           static ktx2CanUploadTo(source, target) { return source === "data" && target === directory; }
-          static upload(...args) { return super.upload(...args); }
+          static async prepare() {
+            window.forwardingStarted = true;
+            return new Promise(resolve => { window.releaseForward = resolve; });
+          }
+          static async upload(source, directory, ...rest) {
+            if (!await this.prepare(source, directory)) return false;
+            return super.upload(source, directory, ...rest);
+          }
         }
+        if (decision !== "opaque") ForwardingPicker.upload.ktx2PrepareForwardV1 = ForwardingPicker.prepare;
         if (decision === "unknown") delete ReceivingPicker.ktx2CanUploadTo;
         CONFIG.ux.FilePicker = ReceivingPicker;
         const Display = forwarding ? ForwardingPicker : DisplayedPicker;
@@ -839,27 +865,53 @@ for (const [directory, navigate, decision, forwarding = false] of [
         render();
       }, {directory, original, decision, forwarding});
       await open(page);
+      if (decision === "opaque") {
+        assert.ok(await page.getByText("File upload is unavailable in this picker.", {exact: true}).isVisible());
+        await attemptBlockedSubmit(page);
+        assert.deepEqual(await page.evaluate(() => [uploads, workerRequests, selections, fieldA.value, fieldB.value]),
+          [[], [], [], original, "other.webp"]);
+        assert.deepEqual(posts, []);
+        return;
+      }
       await convert(page);
       await page.waitForFunction(() => window.workerReply);
-      await page.evaluate(async ({decision, navigate}) => {
-        if (decision === "denied") grants.clear();
-        if (decision === "changed writer") CONFIG.ux.FilePicker.upload = () => uploads.push("replacement");
+      const paused = forwarding && decision !== "denied";
+      if (paused) {
+        await page.evaluate(() => workerReply());
+        await page.waitForFunction(() => window.forwardingStarted);
+        assert.deepEqual(await page.evaluate(() => [uploads, selections, fieldA.value]), [[], [], original]);
+      }
+      await page.evaluate(async ({decision, navigate, paused}) => {
+        if (decision === "denied" || decision === "revoked while forwarding") grants.clear();
+        if (decision === "changed writer" || decision === "changed method while forwarding") {
+          CONFIG.ux.FilePicker.upload = () => uploads.push("replacement");
+        }
+        if (decision === "changed class while forwarding") {
+          CONFIG.ux.FilePicker = class Replacement extends CONFIG.ux.FilePicker {
+            static upload() { uploads.push("replacement"); }
+          };
+        }
         if (navigate) {
           picker.activeSource = "public";
           picker.sources.public.target = "tokens";
           render();
         }
-        workerReply();
+        if (paused) releaseForward(true);
+        else workerReply();
         await dialog.submission;
-      }, {decision, navigate});
+      }, {decision, navigate, paused});
       const allowed = decision === "allowed";
+      const check = [true, "data", directory];
+      const expectedChecks = [];
+      if (paused || ["allowed", "denied", "changed receiver during check"].includes(decision)) expectedChecks.push(check);
+      if (paused && (allowed || decision === "revoked while forwarding")) expectedChecks.push(check);
       assert.deepEqual(posts, []);
       assert.deepEqual(await page.evaluate(() => ({
         uploads, checks, selections, field: fieldA.value, other: fieldB.value,
         source: picker.activeSource, target: picker.target
       })), {
         uploads: allowed ? [[true, "data", directory, filename]] : [],
-        checks: ["allowed", "denied", "changed receiver during check"].includes(decision) ? [[true, "data", directory]] : [],
+        checks: expectedChecks,
         selections: allowed ? [expected] : [], field: allowed ? expected : original, other: "other.webp",
         source: navigate ? "public" : "data", target: navigate ? "tokens" : directory
       });
