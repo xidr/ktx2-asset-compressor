@@ -6,9 +6,7 @@ Review the **Output KTX2** path and click **Convert**. The module encodes the te
 
 The dialog reports the saved path and actual size. With **Use it in the current field** checked, a matching upload confirmation previews the KTX2 in the original tile field if it is still editable and unchanged. Editing away and back also keeps the conversion from filling that field. Use the tile’s **Save** action to keep the reference. Dismissing the tile keeps its original reference and leaves the new file available.
 
-For a large map that the encoder processes in strips, the **Preset** menu starts on **Higher detail (UASTC)**. To reduce the stored file size, choose **Compact KTX2 (UASTC + Zstandard)** when it appears, then click **Convert**. Both choices keep the original resolution and the same image quality. Compact adds lossless compression, which can take longer and may still produce a larger file than the WebP.
-
-Choose Compact separately for each conversion. Your saved preset for smaller images stays in effect the next time you open one. **Restore defaults** selects Higher detail for the current strip conversion and restores **Smaller file (ETC1S)** as the preset for smaller images.
+**Compact KTX2 (UASTC + Zstandard)** is the default. Single-pass images also offer **Smaller file (ETC1S)**. Large maps use Compact strip encoding and keep their original resolution. The forced Compact choice for a large map preserves your preferred preset for smaller images. **Restore defaults** selects Compact and enables mipmaps.
 
 [First conversion and acceptance checks](knowledge%20base/architecture/diagrams/03-workflows/convert-one-webp.md) · [Knowledge index](knowledge%20base/INDEX.md) · [Agent instructions](AGENTS.md)
 

@@ -90,3 +90,7 @@ The live trial used Foundry 14.371 in the local GURPS world `gurps-4e-x-test`, h
 | Player checks both entry points | Neither conversion action was visible. |
 
 The source WebP SHA-256 stayed `2fe06c69fb74346fe3fa864baac070f08ec160e0dfdde81de1bc79b60d27d415`. The only observed console issues were existing missing world PNGs. Batch 2 and the public 12,800-square GURPS release gate remain deferred. [Deferred release checks](../architecture/large-map-supercompression.md#deferred-client-and-live-world-release-checks)
+
+### v0.3.0 release qualification
+
+The maintainer waived the 12,800 × 12,800 Compact GM/player rendering check for public release v0.3.0. That check remains pending. The 128 × 64 Tile Appearance trial above covers both entry points. The pre-conversion size estimator remains deferred.
